@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Easy setup script for TuneDeck Hyprland + Caelestia Sidebar on Arch Linux.
-# Safely symlinks binaries to ~/.local/bin, installs starter ~/.config/tunedeck/init.lua,
-# and optionally adds Hyprland window rules + keybind (SUPER+J) to Caelestia hypr-user.lua.
+# - Links binaries into ~/.local/bin
+# - Installs starter ~/.config/tunedeck/init.lua (if missing)
+# - Installs & enables persistent systemd --user service (auto-restart, survives until PC shutdown)
+# - Configures Hyprland / Caelestia hypr-user.lua keybind (SUPER+J) and window rules
 
 set -euo pipefail
 
@@ -12,6 +14,8 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/tunedeck"
 LUA_CFG="${CONFIG_DIR}/init.lua"
 CAELESTIA_HYPR_LUA="${XDG_CONFIG_HOME:-${HOME}/.config}/caelestia/hypr-user.lua"
 HYPR_CONF="${XDG_CONFIG_HOME:-${HOME}/.config}/hypr/hyprland.conf"
+SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+SERVICE_FILE="${SYSTEMD_USER_DIR}/tunedeck-sidebar.service"
 
 AUTO_YES=0
 if [[ "${1:-}" == "--yes" || "${1:-}" == "-y" ]]; then
@@ -56,12 +60,42 @@ else
     echo "⚠ Neither luajit nor lua found. Install with: sudo pacman -S luajit"
 fi
 
-# 5. Hyprland + Caelestia integration snippet
+# 5. Persistent systemd --user service (stays alive until logout/shutdown, auto-restarts on failure)
+mkdir -p "${SYSTEMD_USER_DIR}"
+cat >"${SERVICE_FILE}" <<EOF
+[Unit]
+Description=TuneDeck JBL Sidebar & Tray Daemon
+After=graphical-session.target bluetooth.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=${LOCAL_BIN}/tunedeck-sidebar --daemon
+Restart=always
+RestartSec=2
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+echo "✓ Wrote systemd user unit: ${SERVICE_FILE}"
+
+if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+    systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
+    systemctl --user daemon-reload
+    systemctl --user enable --now tunedeck-sidebar.service
+    echo "✓ Enabled & started tunedeck-sidebar.service (persistent until PC shutdown)"
+else
+    echo "⚠ systemd --user session not active here; starting detached fallback..."
+    nohup "${LOCAL_BIN}/tunedeck-sidebar" --daemon >/dev/null 2>&1 &
+fi
+
+# 6. Hyprland + Caelestia integration snippet
 read -r -d '' LUA_SNIPPET <<'EOF' || true
 
 -- ── TuneDeck JBL Sidebar (auto-added by setup-hyprland.sh) ──────────────
 hl.on("hyprland.start", function()
-    hl.dsp.exec_cmd("tunedeck-sidebar --daemon")
+    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f tunedeck-sidebar --daemon")
 end)
 hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))
 hl.window_rule({
@@ -81,7 +115,7 @@ if [[ -f "${CAELESTIA_HYPR_LUA}" ]]; then
         if [[ "${AUTO_YES}" -eq 1 ]]; then
             apply_cfg=1
         else
-            read -r -p "Append TuneDeck daemon, SUPER+J toggle & slide-in rule to ${CAELESTIA_HYPR_LUA}? [y/N] " ans
+            read -r -p "Append TuneDeck startup, SUPER+J toggle & window rule to ${CAELESTIA_HYPR_LUA}? [y/N] " ans
             [[ "${ans}" =~ ^[Yy]$ ]] && apply_cfg=1
         fi
         if [[ "${apply_cfg}" -eq 1 ]]; then
@@ -95,15 +129,14 @@ if [[ -f "${CAELESTIA_HYPR_LUA}" ]]; then
     fi
 elif [[ -f "${HYPR_CONF}" ]]; then
     echo "• Standard hyprland.conf detected. Add these lines to ${HYPR_CONF}:"
-    echo "  exec-once = tunedeck-sidebar --daemon"
+    echo "  exec-once = systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user start tunedeck-sidebar.service"
     echo "  bind = SUPER, J, exec, tunedeck-sidebar --toggle"
     echo "  windowrulev2 = float, title:^(TuneDeck Sidebar)$"
     echo "  windowrulev2 = pin, title:^(TuneDeck Sidebar)$"
-    echo "  windowrulev2 = animation slide right, title:^(TuneDeck Sidebar)$"
+    echo "  windowrulev2 = animation popin, title:^(TuneDeck Sidebar)$"
 fi
 
 echo ""
-echo "Setup complete! Test the sidebar right now in simulation mode:"
+echo "Setup complete! TuneDeck sidebar daemon is running in your bottom-left tray."
+echo "Press SUPER+J (or left-click the tray icon) to toggle, or test offline with:"
 echo "  tunedeck-sidebar --sim"
-echo "Or start the background auto-show daemon:"
-echo "  tunedeck-sidebar --daemon &"

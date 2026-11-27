@@ -17,7 +17,8 @@ What this does:
 1. Ensures TuneDeck + PySide6 GUI dependencies are installed in `.venv` (and `luajit` / `lua` is available).
 2. Symlinks `tunedeck`, `tunedeck-gui`, and `tunedeck-sidebar` into `~/.local/bin/`.
 3. Creates a starter `~/.config/tunedeck/init.lua` (without overwriting if you already have one).
-4. Offers to add the `exec-once`, `SUPER + J` toggle bind, and slide-in window rule to `~/.config/caelestia/hypr-user.lua` (with a `.bak` backup).
+4. Installs and enables a persistent `systemd --user` service (`~/.config/systemd/user/tunedeck-sidebar.service`) so the tray daemon stays alive until PC shutdown and automatically reconnects whenever your JBL headset powers on.
+5. Offers to add startup, `SUPER + J` toggle bind, and `popin` window rule to `~/.config/caelestia/hypr-user.lua` (with a `.bak` backup).
 
 > Ensure `~/.local/bin` is in your `PATH`, and `luajit` + `libnotify` (`notify-send`) + `wireplumber` (`wpctl`) are installed:
 > ```bash
@@ -32,7 +33,7 @@ What this does:
 
 ```lua
 hl.on("hyprland.start", function()
-    hl.exec_cmd("tunedeck-sidebar --daemon")
+    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f tunedeck-sidebar --daemon")
 end)
 hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))
 hl.window_rule({
