@@ -70,6 +70,7 @@ def run_gui(
     simulate: bool = False,
     model: Optional[str] = None,
     address: Optional[str] = None,
+    initial_tab: str = "sound",
 ) -> int:
     """Launch the GUI application.
 
@@ -86,6 +87,7 @@ def run_gui(
     )
 
     window = MainWindow(bridge)
+    window.open_tab(initial_tab)
     window.show()
 
     # Start controller connection

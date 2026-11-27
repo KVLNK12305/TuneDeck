@@ -34,7 +34,11 @@ dbus = [
 tunedeck = "jblpc.__main__:main"
 jblpc = "jblpc.__main__:main"
 tunedeck-gui = "tunedeck_gui.__main__:main"
+tunedeck-sidebar = "tunedeck_gui.sidebar_main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["jblpc*", "tunedeck_gui*"]
+
+[tool.setuptools.package-data]
+"jblpc.lua_runtime" = ["*.lua"]

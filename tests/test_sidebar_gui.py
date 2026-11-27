@@ -1,0 +1,149 @@
+"""
+Headless Qt6 tests for Caelestia dynamic theming, icons, fancy controls, and SidebarWindow.
+"""
+
+import json
+import os
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from jblpc.lua_engine import LuaEngine, ensure_default_lua_config
+from jblpc.protocol import NoiseMode
+from tunedeck_gui.__main__ import parse_args as parse_gui_args
+from tunedeck_gui.app import create_application
+from tunedeck_gui.bridge import GuiControllerBridge
+from tunedeck_gui.caelestia_theme import build_sidebar_stylesheet, resolve_sidebar_palette
+from tunedeck_gui.icons import get_qicon, render_icon_pixmap, render_mini_eq_pixmap
+from tunedeck_gui.windows.sidebar_window import SidebarWindow, create_dynamic_tray_icon
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = create_application()
+    return app
+
+
+def test_caelestia_palette_resolution(tmp_path):
+    """Caelestia scheme.json colors are parsed and overridden cleanly by Lua theme config."""
+    scheme_file = tmp_path / "scheme.json"
+    scheme_file.write_text(
+        json.dumps(
+            {
+                "name": "catppuccin",
+                "flavour": "macchiato",
+                "colours": {
+                    "base": "131317",
+                    "surfaceContainer": "1f1f23",
+                    "primary": "bac3ff",
+                    "text": "e4e1e7",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    pal = resolve_sidebar_palette(
+        caelestia_sync=True,
+        lua_overrides={"accent": "#FF6600"},
+        scheme_path=scheme_file,
+    )
+    assert pal.source == "caelestia+lua"
+    assert pal.background == "#131317"
+    assert pal.surface == "#1f1f23"
+    assert pal.accent == "#FF6600"
+    assert pal.text_primary == "#e4e1e7"
+
+    qss = build_sidebar_stylesheet(pal, opacity=0.9)
+    assert "#sidebarRoot" in qss
+    assert "#FF6600" in qss
+
+
+def test_caelestia_palette_fallback_when_missing(tmp_path):
+    """Missing scheme.json falls back cleanly to TuneDeck default palette."""
+    pal = resolve_sidebar_palette(
+        caelestia_sync=True,
+        scheme_path=tmp_path / "does_not_exist.json",
+    )
+    assert pal.source == "tunedeck-default"
+    assert pal.accent == "#FF6600"
+
+
+def test_vector_icon_engine_and_mini_eq_curve(qapp):
+    """Crisp QPainter vector icons and mini EQ curve thumbnails render cleanly."""
+    for key in ("anc", "ambient", "talkthru", "off", "bolt", "chat", "sliders", "health"):
+        pm = render_icon_pixmap(key, size=24, color_hex="#BAC3FF")
+        assert pm.isNull() is False
+        assert get_qicon(key).isNull() is False
+
+    eq_pm = render_mini_eq_pixmap([3, 2, 1, 0, -1, 0, 2, 3, 2, 1])
+    assert eq_pm.isNull() is False
+
+
+def test_gui_tab_cli_flag():
+    """tunedeck-gui --tab accepts sound, eq, and health deep links."""
+    args = parse_gui_args(["--sim", "--tab", "health"])
+    assert args.sim is True
+    assert args.tab == "health"
+
+
+def test_sidebar_window_fancy_controls_and_customization(qapp, isolated_env, tmp_path):
+    """SidebarWindow renders icon-first controls, supports drag reorder & icon edits, and closes cleanly."""
+    lua_path = tmp_path / "init.lua"
+    ensure_default_lua_config(lua_path)
+    engine = LuaEngine(script_path=lua_path)
+
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
+    win = SidebarWindow(bridge, lua_engine=engine, daemon_mode=True)
+
+    assert "Safe" in win._safety_banner.text()
+    assert len(win._action_widgets) == 3
+    assert len(win._preset_buttons) == 3
+    assert win.width() == 356
+    assert win.height() == 470
+
+    # Exercise state update & battery ring
+    bridge.controller.connect()
+    win._on_state_updated(bridge.controller.state)
+    assert win._lbl_device.text() == "JBL Tune 770NC"
+
+    # Exercise interactive volume bar + toast + badge
+    win._vol_bar.set_value(72)
+    assert win._vol_bar.value() == 72
+
+    win._handle_lua_ui_cmd("badge:FOCUS")
+    assert win._lbl_lua_badge.isHidden() is False
+    assert win._lbl_lua_badge.text() == "FOCUS"
+
+    win._handle_lua_ui_cmd("toast:Focus Mode|ANC enabled")
+    assert win._toast_banner.isHidden() is False
+    assert "Focus Mode" in win._toast_lbl.text()
+
+    # Exercise Customize mode + icon change + drag reorder
+    win._btn_customize.setChecked(True)
+    assert win._customize_mode is True
+    win._on_icon_customized("focus_anc", "flame", "Deep Work", False)
+    assert any(a.icon == "flame" and a.label == "Deep Work" for a in win.lua_snapshot.actions)
+
+    win._on_actions_reordered("quick_chat", "focus_anc")
+    assert win.lua_snapshot.actions[0].id == "quick_chat"
+
+    win._btn_customize.setChecked(False)
+    assert win._customize_mode is False
+
+    # Dynamic tray icon rendering
+    dyn_icon = create_dynamic_tray_icon(battery=45, connected=True, noise_mode=NoiseMode.ANC)
+    assert dyn_icon.isNull() is False
+
+    # Visibility toggle
+    win.show_sidebar()
+    assert win.isVisible() is True
+    win.toggle_sidebar()
+    assert win.isVisible() is False
+
+    win.close()
+    bridge.shutdown()

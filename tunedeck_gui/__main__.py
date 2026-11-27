@@ -41,6 +41,12 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
         default=None,
         help="Target device Bluetooth MAC address (e.g. AA:BB:CC:DD:EE:FF)",
     )
+    parser.add_argument(
+        "--tab",
+        choices=["sound", "eq", "health"],
+        default="sound",
+        help="Initial tab to focus in the desktop app",
+    )
     return parser.parse_args(args)
 
 
@@ -87,6 +93,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         simulate=args.sim,
         model=args.model,
         address=args.address,
+        initial_tab=args.tab,
     )
 
 

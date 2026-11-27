@@ -307,5 +307,18 @@ class MainWindow(QMainWindow):
         self.bridge.save_eq_to_config()
         self.status_bar.showMessage("Equalizer configuration saved to config.json", 4000)
 
+    def open_tab(self, tab_name: str) -> None:
+        """Select a specific section ('sound', 'eq', or 'health') on launch."""
+        name = (tab_name or "sound").lower()
+        if name == "health":
+            self.tabs.setCurrentIndex(1)
+        else:
+            self.tabs.setCurrentIndex(0)
+            if name == "eq":
+                scroll = self.tabs.widget(0)
+                if hasattr(scroll, "ensureWidgetVisible"):
+                    scroll.ensureWidgetVisible(self.eq_widget)
+                self.eq_widget.setFocus()
+
 
 

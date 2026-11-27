@@ -29,6 +29,16 @@ def main():
             model_name = args[idx + 1]
             args = args[:idx] + args[idx + 2:]
 
+    # Sidebar mode (e.g. `tunedeck sidebar` or `tunedeck --sidebar`)
+    if "--sidebar" in args or (args and args[0] == "sidebar"):
+        from tunedeck_gui.sidebar_main import main as sidebar_main
+        sb_args = [a for a in args if a not in ("--sidebar", "sidebar")]
+        if simulate:
+            sb_args.append("--sim")
+        if model_name:
+            sb_args.extend(["--model", model_name])
+        sys.exit(sidebar_main(sb_args))
+
     # GUI mode (e.g. `tunedeck gui` or `tunedeck --gui`)
     if "--gui" in args or (args and args[0] == "gui"):
         from tunedeck_gui.__main__ import main as gui_main
