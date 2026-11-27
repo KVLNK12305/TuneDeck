@@ -1,0 +1,281 @@
+"""
+Dynamic Caelestia & Lua Theme Resolver for TuneDeck Sidebar.
+
+Reads ~/.local/state/caelestia/scheme.json (Material You / Catppuccin palette)
+and merges any user overrides from ~/.config/tunedeck/init.lua.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from .theme import (
+    COLOR_ACCENT_GREEN,
+    COLOR_ACCENT_RED,
+    COLOR_ACCENT_YELLOW,
+    COLOR_BG_CARD,
+    COLOR_BG_CARD_ALT,
+    COLOR_BG_DARK,
+    COLOR_BG_HOVER,
+    COLOR_BORDER,
+    COLOR_JBL_ORANGE,
+    COLOR_TEXT_MUTED,
+    COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY,
+)
+
+
+def _norm_hex(val: Optional[str], fallback: str) -> str:
+    if not val or not isinstance(val, str):
+        return fallback
+    s = val.strip()
+    if not s.startswith("#"):
+        s = "#" + s
+    if len(s) in (4, 7, 9):
+        return s
+    return fallback
+
+
+def get_caelestia_scheme_path() -> Path:
+    """Return path to Caelestia's live color scheme JSON."""
+    xdg_state = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg_state) if xdg_state else (Path.home() / ".local" / "state")
+    return base / "caelestia" / "scheme.json"
+
+
+@dataclass
+class SidebarPalette:
+    source: str = "tunedeck-default"
+    scheme_name: str = "JBL Onyx"
+    background: str = COLOR_BG_DARK
+    surface: str = COLOR_BG_CARD
+    surface_alt: str = COLOR_BG_CARD_ALT
+    hover: str = COLOR_BG_HOVER
+    border: str = COLOR_BORDER
+    accent: str = COLOR_JBL_ORANGE
+    accent_text: str = "#FFFFFF"
+    secondary: str = "#00E5FF"
+    text_primary: str = COLOR_TEXT_PRIMARY
+    text_secondary: str = COLOR_TEXT_SECONDARY
+    text_muted: str = COLOR_TEXT_MUTED
+    success: str = COLOR_ACCENT_GREEN
+    warning: str = COLOR_ACCENT_YELLOW
+    error: str = COLOR_ACCENT_RED
+
+
+def resolve_sidebar_palette(
+    caelestia_sync: bool = True,
+    lua_overrides: Optional[dict[str, str]] = None,
+    scheme_path: Optional[Path] = None,
+) -> SidebarPalette:
+    """Resolve active palette from Caelestia scheme.json + Lua overrides."""
+    pal = SidebarPalette()
+
+    if caelestia_sync:
+        path = scheme_path or get_caelestia_scheme_path()
+        if path.exists():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                cols = raw.get("colours") or raw.get("colors") or {}
+                if isinstance(cols, dict) and cols:
+                    name = raw.get("name", "caelestia")
+                    flavour = raw.get("flavour", "")
+                    pal.source = "caelestia"
+                    pal.scheme_name = f"{name} ({flavour})".strip(" ()")
+                    pal.background = _norm_hex(cols.get("base") or cols.get("background"), pal.background)
+                    pal.surface = _norm_hex(cols.get("surfaceContainer") or cols.get("surface0"), pal.surface)
+                    pal.surface_alt = _norm_hex(cols.get("surfaceContainerHigh") or cols.get("surface1"), pal.surface_alt)
+                    pal.hover = _norm_hex(cols.get("surfaceContainerHighest") or cols.get("surface2"), pal.hover)
+                    pal.border = _norm_hex(cols.get("outlineVariant") or cols.get("surfaceVariant"), pal.border)
+                    pal.accent = _norm_hex(cols.get("primary"), pal.accent)
+                    pal.accent_text = _norm_hex(cols.get("onPrimary"), pal.accent_text)
+                    pal.secondary = _norm_hex(cols.get("tertiary") or cols.get("secondary"), pal.secondary)
+                    pal.text_primary = _norm_hex(cols.get("text") or cols.get("onSurface"), pal.text_primary)
+                    pal.text_secondary = _norm_hex(cols.get("subtext1") or cols.get("onSurfaceVariant"), pal.text_secondary)
+                    pal.text_muted = _norm_hex(cols.get("subtext0") or cols.get("outline"), pal.text_muted)
+                    pal.success = _norm_hex(cols.get("success") or cols.get("green"), pal.success)
+                    pal.error = _norm_hex(cols.get("error") or cols.get("red"), pal.error)
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    if lua_overrides:
+        for attr in (
+            "background",
+            "surface",
+            "surface_alt",
+            "hover",
+            "border",
+            "accent",
+            "accent_text",
+            "secondary",
+            "text_primary",
+            "text_secondary",
+            "text_muted",
+            "success",
+            "warning",
+            "error",
+        ):
+            if attr in lua_overrides:
+                setattr(pal, attr, _norm_hex(lua_overrides[attr], getattr(pal, attr)))
+        pal.source = f"{pal.source}+lua" if pal.source == "caelestia" else "lua"
+
+    return pal
+
+
+def build_sidebar_stylesheet(pal: SidebarPalette, opacity: float = 0.95, rounding: int = 15) -> str:
+    """Build QSS stylesheet matching Caelestia / Hyprland system theme."""
+    alpha = max(128, min(255, int(opacity * 255)))
+    bg_rgba = f"rgba({int(pal.background[1:3], 16)}, {int(pal.background[3:5], 16)}, {int(pal.background[5:7], 16)}, {alpha})"
+
+    return f"""
+QWidget {{
+    font-family: "Rubik", "JetBrainsMono Nerd Font", "Inter", "Noto Sans", sans-serif;
+    color: {pal.text_primary};
+    background-color: transparent;
+}}
+
+#sidebarRoot {{
+    background-color: {bg_rgba};
+    border: 1px solid {pal.border};
+    border-radius: {rounding}px;
+}}
+
+#cardFrame {{
+    background-color: {pal.surface};
+    border: 1px solid {pal.border};
+    border-radius: {max(8, rounding - 3)}px;
+}}
+
+QScrollArea {{
+    border: none;
+    background: transparent;
+}}
+
+QPushButton {{
+    background-color: {pal.surface_alt};
+    border: 1px solid {pal.border};
+    border-radius: 8px;
+    padding: 7px 12px;
+    color: {pal.text_primary};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QPushButton:hover {{
+    background-color: {pal.hover};
+    border-color: {pal.accent};
+}}
+
+QPushButton:checked {{
+    background-color: {pal.accent};
+    color: {pal.accent_text};
+    border-color: {pal.accent};
+}}
+
+QPushButton#accentBtn, QPushButton#primaryButton {{
+    background-color: {pal.accent};
+    color: {pal.accent_text};
+    border-color: {pal.accent};
+}}
+
+QPushButton#segmentedItem {{
+    background-color: {pal.surface_alt};
+    border: 1px solid {pal.border};
+    color: {pal.text_secondary};
+    padding: 6px 10px;
+}}
+
+QPushButton#segmentedItem:hover {{
+    background-color: {pal.hover};
+    color: {pal.text_primary};
+    border-color: {pal.accent};
+}}
+
+QPushButton#segmentedItemSelected {{
+    background-color: {pal.accent};
+    border: 1px solid {pal.accent};
+    color: {pal.accent_text};
+    padding: 6px 10px;
+}}
+
+QPushButton#segmentedItemDisabled {{
+    background-color: {pal.surface};
+    border: 1px solid {pal.border};
+    color: {pal.text_muted};
+    padding: 6px 10px;
+}}
+
+QMenu {{
+    background-color: {pal.background};
+    border: 1px solid {pal.border};
+    border-radius: 10px;
+    padding: 5px;
+    color: {pal.text_primary};
+}}
+
+QMenu::item {{
+    padding: 6px 18px;
+    border-radius: 6px;
+}}
+
+QMenu::item:selected {{
+    background-color: {pal.accent};
+    color: {pal.accent_text};
+}}
+
+QMenu::separator {{
+    height: 1px;
+    background: {pal.border};
+    margin: 4px 8px;
+}}
+
+QToolTip {{
+    background-color: {pal.surface_alt};
+    color: {pal.text_primary};
+    border: 1px solid {pal.border};
+    border-radius: 6px;
+    padding: 4px 8px;
+}}
+
+QSlider::groove:vertical {{
+    background: {pal.surface_alt};
+    width: 6px;
+    border-radius: 3px;
+}}
+
+QSlider::handle:vertical {{
+    background: {pal.accent};
+    height: 14px;
+    width: 14px;
+    margin: 0 -4px;
+    border-radius: 7px;
+}}
+
+QSlider::groove:horizontal {{
+    background: {pal.surface_alt};
+    height: 6px;
+    border-radius: 3px;
+}}
+
+QSlider::handle:horizontal {{
+    background: {pal.accent};
+    height: 14px;
+    width: 14px;
+    margin: -4px 0;
+    border-radius: 7px;
+}}
+
+QScrollBar:vertical {{
+    background: transparent;
+    width: 6px;
+}}
+
+QScrollBar::handle:vertical {{
+    background: {pal.border};
+    border-radius: 3px;
+}}
+"""

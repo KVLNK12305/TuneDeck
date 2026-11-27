@@ -58,6 +58,13 @@ class SplineCurveVisualizer(QWidget):
         super().__init__(parent)
         self.setFixedHeight(90)
         self.band_gains: list[int] = [0] * 10
+        self._bg_color = COLOR_BG_DARK
+        self._accent_color = COLOR_JBL_ORANGE
+
+    def apply_palette(self, accent: str, bg_dark: str):
+        self._accent_color = accent
+        self._bg_color = bg_dark
+        self.update()
 
     def set_gains(self, gains: list[int]):
         self.band_gains = list(gains)
@@ -74,7 +81,7 @@ class SplineCurveVisualizer(QWidget):
             return
 
         # Background grid
-        painter.fillRect(0, 0, w, h, QColor(COLOR_BG_DARK))
+        painter.fillRect(0, 0, w, h, QColor(self._bg_color))
 
         # Center reference 0 dB line
         mid_y = h / 2.0
@@ -120,21 +127,22 @@ class SplineCurveVisualizer(QWidget):
         fill_path.lineTo(points[0].x(), h)
         fill_path.closeSubpath()
 
+        accent_q = QColor(self._accent_color)
         gradient = QLinearGradient(0, 0, 0, h)
-        gradient.setColorAt(0.0, QColor(255, 102, 0, 90))
-        gradient.setColorAt(0.7, QColor(255, 102, 0, 20))
-        gradient.setColorAt(1.0, QColor(255, 102, 0, 0))
+        gradient.setColorAt(0.0, QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 90))
+        gradient.setColorAt(0.7, QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 20))
+        gradient.setColorAt(1.0, QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 0))
 
         painter.fillPath(fill_path, QBrush(gradient))
 
         # Draw glowing primary line
-        line_pen = QPen(QColor(COLOR_JBL_ORANGE), 3)
+        line_pen = QPen(accent_q, 3)
         line_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.strokePath(curve_path, line_pen)
 
         # Draw point nodes
         painter.setBrush(QBrush(QColor("#FFFFFF")))
-        node_pen = QPen(QColor(COLOR_JBL_ORANGE), 2)
+        node_pen = QPen(accent_q, 2)
         painter.setPen(node_pen)
         for pt in points:
             painter.drawEllipse(pt, 4, 4)
@@ -161,9 +169,9 @@ class EqualizerWidget(QWidget):
 
         # Top Bar
         header_box = QHBoxLayout()
-        title_lbl = QLabel("GRAPHIC EQUALIZER")
-        title_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;")
-        header_box.addWidget(title_lbl)
+        self.title_lbl = QLabel("GRAPHIC EQUALIZER")
+        self.title_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;")
+        header_box.addWidget(self.title_lbl)
         header_box.addStretch()
 
         self.preset_badge = QLabel("Flat")
@@ -255,6 +263,16 @@ class EqualizerWidget(QWidget):
 
         self._current_band_count = 10
         self._is_updating_ui = False
+
+    def apply_palette(self, accent: str, bg_dark: str, text_secondary: str, text_muted: str):
+        """Update spline & labels to match dynamic system/Caelestia palette."""
+        self.visualizer.apply_palette(accent, bg_dark)
+        self.title_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {text_muted}; letter-spacing: 1px;")
+        self.preset_badge.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {accent};")
+        for lbl in self.gain_labels:
+            lbl.setStyleSheet(f"font-size: 10px; color: {text_secondary};")
+        for flbl in self.freq_labels:
+            flbl.setStyleSheet(f"font-size: 10px; font-weight: 600; color: {text_muted};")
 
     def _setup_sliders(self, count: int, labels: list[str]):
         """Update visible slider columns without recreating widgets."""

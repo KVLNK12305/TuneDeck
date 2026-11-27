@@ -152,8 +152,8 @@ def test_speaker_mode_switch(gui_instance):
     assert len(bridge.current_profile.eq_band_frequencies) == 3
 
     # ANC button should be disabled for Flip 6
-    anc_btn = win.noise_control.buttons[NoiseMode.ANC]
-    assert anc_btn.isEnabled() is False
+    anc_chip = win.noise_control._chips[NoiseMode.ANC]
+    assert anc_chip.isEnabled() is False
 
 
 def test_health_panel_synthetic_data(gui_instance, tmp_path):
