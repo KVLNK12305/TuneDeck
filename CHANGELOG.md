@@ -4,6 +4,22 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ---
 
+## [0.3.0] Lua Tray Sidebar, D-Bus Discovery & Hyprland Integration - 2026-11-27
+
+### Added
+- **Icon-First Tray Popover (`tunedeck-sidebar`)**:
+  - Compact floating quick-control sidebar with live battery arc tray icon, painted vector mode chips (`ANC`, `Ambient`, `TalkThru`, `Off`), interactive drag/scroll PipeWire volume bar, and miniature spline EQ preset pills.
+  - Inline **Customize Mode** supporting drag-to-reorder controls, visual icon swapping, label renaming, and automatic persistence without touching Lua callbacks.
+  - Deep-link `--tab {sound,eq,health}` on `tunedeck-gui` so advanced 10-band EQ curves and battery health analytics stay in the full desktop window.
+- **Sandboxed Lua Customization (`~/.config/tunedeck/init.lua`)**:
+  - Runs user presets, toggles, sliders, and reactive lifecycle hooks (`on_connect`, `on_disconnect`, `on_battery`, `on_noise_mode`, `on_volume_change`, `on_eq_change`, `on_theme_change`) in an isolated LuaJIT/Lua sandbox with execution timeouts, persistent key-value state (`api.get_state` / `api.set_state`), local `require`, hardware rate-limiting, and automatic digital headroom clamping.
+- **Linux BlueZ D-Bus Discovery & Protocol Driver Decoupling**:
+  - Native async `dbus-fast` BlueZ discovery backend with clean subprocess fallback (`jblpc/platform/`) and decoupled protocol driver classes (`jblpc/drivers/`).
+- **Hyprland + Caelestia Setup (`scripts/setup-hyprland.sh`)**:
+  - Live Material/Catppuccin color scheme sync via Caelestia's `scheme.json`, hot-reload file watcher, Unix socket IPC (`--toggle`, `--show`, `--hide`, `--reload-lua`), and a persistent `systemd --user` service.
+
+---
+
 ## [Unreleased] Accuracy pass - 2026-10-27
 
 ### Changed
