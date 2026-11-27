@@ -168,6 +168,7 @@ class SidebarWindow(QMainWindow):
         self._active_preset_id: Optional[str] = None
         self._tray_accent_override: Optional[str] = None
         self._action_states: dict[str, bool] = {}
+        self._last_hotplug_attempt: float = 0.0
 
         self._action_widgets: list[QWidget] = []
         self._preset_buttons: list[PresetCurvePill] = []
@@ -1011,11 +1012,19 @@ QPushButton#footerBtn:checked {{
     def _on_hotplug_tick(self) -> None:
         if self.bridge.controller.connected:
             return
+        import time as _time
+        now = _time.monotonic()
+        if now - self._last_hotplug_attempt < 4.5:
+            return
         try:
             from jblpc.protocol import get_active_jbl_device
             dev = get_active_jbl_device()
             if dev and dev.get("connected") and dev.get("address"):
-                self.bridge.address = dev["address"]
+                self._last_hotplug_attempt = now
+                addr = dev["address"]
+                if self.bridge.address != addr or not self.bridge.controller.bt_address:
+                    self.bridge.address = addr
+                    self.bridge._controller = None
                 self.bridge.connect_device()
         except Exception:
             pass

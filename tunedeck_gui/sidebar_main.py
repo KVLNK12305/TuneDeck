@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import socket
 import sys
 import tempfile
@@ -141,8 +142,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
         os.environ["QT_QPA_PLATFORM"] = "wayland"
 
+    # Survive terminal closure (SIGHUP) when launched in background or from interactive shells
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
     app = create_application()
-    app.setQuitOnLastWindowClosed(not args.daemon)
+    persist_tray = bool(args.daemon or args.toggle)
+    app.setQuitOnLastWindowClosed(not persist_tray)
 
     bridge = GuiControllerBridge(
         simulate=args.sim,
@@ -150,7 +156,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         hw_model=args.model,
         address=args.address,
     )
-    window = SidebarWindow(bridge, daemon_mode=args.daemon)
+    window = SidebarWindow(bridge, daemon_mode=persist_tray)
     srv = _start_ipc_server(window, sock_path)
 
     if not args.daemon:
