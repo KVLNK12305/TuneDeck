@@ -1,16 +1,24 @@
 """
-TuneDeck GUI Design System and Theme.
+TuneDeck GUI Design System and Dynamic Theme Builder.
 
-Deep onyx dark mode with signature JBL Electric Orange accents (#FF6600),
-teal secondary accents, and polished micro-details.
+Supports both TuneDeck's signature JBL Electric Orange Onyx palette and live
+system themes (Caelestia Material You, pywal, Windows Accent, KDE/GNOME) via
+`build_app_stylesheet(palette)`.
 """
 
-# Brand Colors
-COLOR_BG_DARK = "#121316"
-COLOR_BG_CARD = "#1A1C23"
-COLOR_BG_CARD_ALT = "#20232D"
-COLOR_BG_HOVER = "#272B38"
-COLOR_BORDER = "#2E3342"
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .caelestia_theme import SidebarPalette
+
+# Signature Brand Palette Defaults
+COLOR_BG_DARK = "#111217"
+COLOR_BG_CARD = "#181A22"
+COLOR_BG_CARD_ALT = "#20232E"
+COLOR_BG_HOVER = "#282C3A"
+COLOR_BORDER = "#2C3140"
 COLOR_BORDER_FOCUS = "#FF6600"
 
 COLOR_JBL_ORANGE = "#FF6600"
@@ -18,143 +26,173 @@ COLOR_JBL_ORANGE_HOVER = "#FF7A1A"
 COLOR_JBL_ORANGE_ACTIVE = "#E05A00"
 COLOR_JBL_ORANGE_DIM = "#4A2200"
 
-COLOR_TEXT_PRIMARY = "#FFFFFF"
-COLOR_TEXT_SECONDARY = "#9AA0B2"
-COLOR_TEXT_MUTED = "#636A7E"
+COLOR_TEXT_PRIMARY = "#F4F5F8"
+COLOR_TEXT_SECONDARY = "#9CA3B8"
+COLOR_TEXT_MUTED = "#656D84"
 
 COLOR_ACCENT_CYAN = "#00E5FF"
 COLOR_ACCENT_GREEN = "#00E676"
 COLOR_ACCENT_YELLOW = "#FFD600"
 COLOR_ACCENT_RED = "#FF3D57"
 
-DARK_STYLESHEET = f"""
+
+def build_app_stylesheet(pal: "SidebarPalette") -> str:
+    """Build a polished Audio Studio QSS stylesheet from a resolved SidebarPalette."""
+    return f"""
 QWidget {{
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif;
-    color: {COLOR_TEXT_PRIMARY};
+    font-family: "Rubik", "Inter", "Segoe UI", "Roboto", sans-serif;
+    color: {pal.text_primary};
     background-color: transparent;
 }}
 
-/* Must follow the QWidget rule: equal specificity, so the later rule wins */
 QMainWindow {{
-    background-color: {COLOR_BG_DARK};
-    color: {COLOR_TEXT_PRIMARY};
+    background-color: {pal.background};
+    color: {pal.text_primary};
 }}
 
 QScrollArea {{
     border: none;
+    background: transparent;
 }}
 
-/* Cards & Containers (widgets set WA_StyledBackground so this paints) */
+/* Cards & Containers */
 #cardFrame {{
-    background-color: {COLOR_BG_CARD};
-    border: 1px solid {COLOR_BORDER};
-    border-radius: 12px;
+    background-color: {pal.surface};
+    border: 1px solid {pal.border};
+    border-radius: 16px;
 }}
 
 QFrame#cardFrameHover:hover {{
-    border-color: {COLOR_BORDER_FOCUS};
+    border-color: {pal.accent};
 }}
 
-/* Tab Bar */
+/* Sleek Centered Pill Switcher Tab Bar */
 QTabWidget::pane {{
     border: none;
     background: transparent;
 }}
 
+QTabBar {{
+    background: {pal.surface};
+    border-radius: 14px;
+    padding: 4px;
+}}
+
 QTabBar::tab {{
-    background: {COLOR_BG_CARD};
-    color: {COLOR_TEXT_SECONDARY};
-    padding: 10px 24px;
-    margin-right: 6px;
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
-    font-size: 13px;
-    font-weight: 600;
+    background: transparent;
+    color: {pal.text_secondary};
+    padding: 8px 22px;
+    margin: 4px 4px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 700;
 }}
 
 QTabBar::tab:selected {{
-    background: {COLOR_BG_CARD_ALT};
-    color: {COLOR_JBL_ORANGE};
-    border-bottom: 3px solid {COLOR_JBL_ORANGE};
+    background: {pal.accent};
+    color: {pal.accent_text};
 }}
 
 QTabBar::tab:hover:!selected {{
-    color: {COLOR_TEXT_PRIMARY};
-    background: {COLOR_BG_HOVER};
+    color: {pal.text_primary};
+    background: {pal.hover};
 }}
 
-/* Buttons */
+/* Pill & Capsule Buttons */
 QPushButton {{
-    background-color: {COLOR_BG_CARD_ALT};
-    border: 1px solid {COLOR_BORDER};
-    border-radius: 8px;
-    padding: 8px 16px;
-    color: {COLOR_TEXT_PRIMARY};
+    background-color: {pal.surface_alt};
+    border: 1px solid {pal.border};
+    border-radius: 10px;
+    padding: 7px 14px;
+    color: {pal.text_primary};
     font-size: 12px;
     font-weight: 600;
 }}
 
 QPushButton:hover {{
-    background-color: {COLOR_BG_HOVER};
-    border-color: {COLOR_BORDER_FOCUS};
+    background-color: {pal.hover};
+    border-color: {pal.accent};
 }}
 
 QPushButton:pressed {{
-    background-color: {COLOR_JBL_ORANGE_DIM};
+    background-color: {pal.surface};
 }}
 
 QPushButton#primaryButton {{
-    background-color: {COLOR_JBL_ORANGE};
-    border: 1px solid {COLOR_JBL_ORANGE};
-    color: #FFFFFF;
+    background-color: {pal.accent};
+    border: 1px solid {pal.accent};
+    color: {pal.accent_text};
+    font-weight: 700;
 }}
 
 QPushButton#primaryButton:hover {{
-    background-color: {COLOR_JBL_ORANGE_HOVER};
-    border-color: {COLOR_JBL_ORANGE_HOVER};
-}}
-
-QPushButton#primaryButton:pressed {{
-    background-color: {COLOR_JBL_ORANGE_ACTIVE};
+    background-color: {pal.accent};
+    border-color: {pal.text_primary};
 }}
 
 QPushButton#dangerButton {{
-    background-color: rgba(255, 61, 87, 0.15);
-    border: 1px solid {COLOR_ACCENT_RED};
-    color: {COLOR_ACCENT_RED};
+    background-color: rgba(255, 61, 87, 0.14);
+    border: 1px solid {pal.error};
+    color: {pal.error};
 }}
 
 QPushButton#dangerButton:hover {{
-    background-color: {COLOR_ACCENT_RED};
+    background-color: {pal.error};
     color: #FFFFFF;
+}}
+
+QPushButton#subtlePill {{
+    background-color: {pal.surface_alt};
+    border: none;
+    border-radius: 14px;
+    padding: 6px 12px;
+    color: {pal.text_secondary};
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QPushButton#subtlePill:hover {{
+    background-color: {pal.hover};
+    color: {pal.text_primary};
+}}
+
+QPushButton#subtlePill:checked {{
+    background-color: {pal.accent};
+    color: {pal.accent_text};
 }}
 
 /* Segmented Buttons */
 QPushButton#segmentedItem {{
-    background-color: {COLOR_BG_CARD};
-    border: 1px solid {COLOR_BORDER};
-    border-radius: 6px;
-    padding: 8px 14px;
-    color: {COLOR_TEXT_SECONDARY};
+    background-color: {pal.surface_alt};
+    border: none;
+    border-radius: 12px;
+    padding: 7px 14px;
+    color: {pal.text_secondary};
     font-size: 12px;
+    font-weight: 600;
 }}
 
 QPushButton#segmentedItem:hover {{
-    color: {COLOR_TEXT_PRIMARY};
-    background-color: {COLOR_BG_HOVER};
+    color: {pal.text_primary};
+    background-color: {pal.hover};
 }}
 
 QPushButton#segmentedItemSelected {{
-    background-color: {COLOR_JBL_ORANGE};
-    border: 1px solid {COLOR_JBL_ORANGE};
-    color: #FFFFFF;
+    background-color: {pal.accent};
+    border: none;
+    border-radius: 12px;
+    padding: 7px 14px;
+    color: {pal.accent_text};
+    font-size: 12px;
     font-weight: 700;
 }}
 
 QPushButton#segmentedItemDisabled {{
-    background-color: {COLOR_BG_DARK};
-    border: 1px solid {COLOR_BORDER};
-    color: {COLOR_TEXT_MUTED};
+    background-color: {pal.surface};
+    border: 1px solid {pal.border};
+    border-radius: 12px;
+    padding: 7px 14px;
+    color: {pal.text_muted};
 }}
 
 /* Check Box */
@@ -165,95 +203,97 @@ QCheckBox {{
 QCheckBox::indicator {{
     width: 16px;
     height: 16px;
-    border: 1px solid {COLOR_TEXT_MUTED};
-    border-radius: 4px;
-    background-color: {COLOR_BG_CARD};
+    border: 1px solid {pal.text_muted};
+    border-radius: 5px;
+    background-color: {pal.surface_alt};
 }}
 
 QCheckBox::indicator:hover {{
-    border-color: {COLOR_JBL_ORANGE};
+    border-color: {pal.accent};
 }}
 
 QCheckBox::indicator:checked {{
-    background-color: {COLOR_JBL_ORANGE};
-    border-color: {COLOR_JBL_ORANGE};
+    background-color: {pal.accent};
+    border-color: {pal.accent};
 }}
 
 /* Combo Box */
 QComboBox {{
-    background-color: {COLOR_BG_CARD};
-    border: 1px solid {COLOR_BORDER};
-    border-radius: 8px;
+    background-color: {pal.surface_alt};
+    border: 1px solid {pal.border};
+    border-radius: 10px;
     padding: 6px 12px;
-    color: {COLOR_TEXT_PRIMARY};
+    color: {pal.text_primary};
     font-size: 12px;
-    min-height: 24px;
+    font-weight: 600;
+    min-height: 22px;
 }}
 
 QComboBox:hover {{
-    border-color: {COLOR_JBL_ORANGE};
+    border-color: {pal.accent};
 }}
 
 QComboBox::drop-down {{
     border: none;
-    width: 24px;
+    width: 22px;
 }}
 
 QComboBox QAbstractItemView {{
-    background-color: {COLOR_BG_CARD_ALT};
-    border: 1px solid {COLOR_BORDER};
-    selection-background-color: {COLOR_JBL_ORANGE};
-    selection-color: #FFFFFF;
-    color: {COLOR_TEXT_PRIMARY};
+    background-color: {pal.surface_alt};
+    border: 1px solid {pal.border};
+    border-radius: 8px;
+    selection-background-color: {pal.accent};
+    selection-color: {pal.accent_text};
+    color: {pal.text_primary};
     outline: none;
 }}
 
-/* Sliders */
+/* Vertical EQ Sliders */
 QSlider::groove:vertical {{
-    background: {COLOR_BG_DARK};
-    width: 8px;
-    border-radius: 4px;
+    background: {pal.background};
+    width: 7px;
+    border-radius: 3px;
 }}
 
 QSlider::sub-page:vertical {{
-    background: {COLOR_BG_DARK};
-    border-radius: 4px;
+    background: {pal.background};
+    border-radius: 3px;
 }}
 
 QSlider::add-page:vertical {{
-    background: {COLOR_JBL_ORANGE};
-    border-radius: 4px;
+    background: {pal.accent};
+    border-radius: 3px;
 }}
 
 QSlider::handle:vertical {{
     background: #FFFFFF;
-    border: 2px solid {COLOR_JBL_ORANGE};
-    height: 18px;
-    width: 18px;
+    border: 2px solid {pal.accent};
+    height: 16px;
+    width: 16px;
     margin: 0 -5px;
-    border-radius: 9px;
+    border-radius: 8px;
 }}
 
 QSlider::handle:vertical:hover {{
-    background: {COLOR_JBL_ORANGE};
+    background: {pal.accent};
     border-color: #FFFFFF;
 }}
 
 /* Scrollbars */
 QScrollBar:vertical {{
-    background: {COLOR_BG_DARK};
-    width: 8px;
-    margin: 0;
+    background: transparent;
+    width: 7px;
+    margin: 2px;
 }}
 
 QScrollBar::handle:vertical {{
-    background: {COLOR_BORDER};
-    min-height: 24px;
-    border-radius: 4px;
+    background: {pal.border};
+    min-height: 28px;
+    border-radius: 3px;
 }}
 
 QScrollBar::handle:vertical:hover {{
-    background: {COLOR_JBL_ORANGE};
+    background: {pal.accent};
 }}
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
@@ -262,18 +302,27 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
 
 /* Status Bar & Tooltips */
 QStatusBar {{
-    background-color: {COLOR_BG_CARD};
-    border-top: 1px solid {COLOR_BORDER};
-    color: {COLOR_TEXT_SECONDARY};
+    background-color: {pal.surface};
+    border-top: 1px solid {pal.border};
+    color: {pal.text_secondary};
     font-size: 11px;
+    padding: 2px 12px;
 }}
 
 QToolTip {{
-    background-color: {COLOR_BG_CARD_ALT};
-    color: {COLOR_TEXT_PRIMARY};
-    border: 1px solid {COLOR_BORDER};
-    padding: 6px;
-    border-radius: 6px;
+    background-color: {pal.surface_alt};
+    color: {pal.text_primary};
+    border: 1px solid {pal.border};
+    padding: 6px 10px;
+    border-radius: 8px;
     font-size: 11px;
 }}
 """
+
+
+def _default_stylesheet() -> str:
+    from .caelestia_theme import SidebarPalette
+    return build_app_stylesheet(SidebarPalette())
+
+
+DARK_STYLESHEET = _default_stylesheet()

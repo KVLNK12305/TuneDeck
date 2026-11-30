@@ -1,24 +1,22 @@
 """
-Custom Battery Gauge Widget with Single-Unit and TWS Trio display modes.
+Glowing Radial Battery Gauge Widget with Single-Unit and TWS Trio display modes.
 """
 
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QLinearGradient
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from jblpc.models import DeviceCategory
+from ..caelestia_theme import SidebarPalette
 from ..theme import (
-    COLOR_BG_CARD,
-    COLOR_BORDER,
-    COLOR_JBL_ORANGE,
     COLOR_ACCENT_GREEN,
-    COLOR_ACCENT_YELLOW,
     COLOR_ACCENT_RED,
+    COLOR_ACCENT_YELLOW,
+    COLOR_JBL_ORANGE,
+    COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED,
 )
-
 
 SINGLE_DIAL_LABELS = {
     DeviceCategory.OVER_EAR: "HEADPHONES",
@@ -29,15 +27,26 @@ SINGLE_DIAL_LABELS = {
 
 
 class CircularDial(QWidget):
-    """A single antialiased circular battery dial."""
+    """Smooth antialiased circular battery dial with soft glow halo & gradient sweep."""
 
-    def __init__(self, label: str = "BATTERY", size: int = 130, parent=None):
+    def __init__(self, label: str = "BATTERY", size: int = 136, parent=None):
         super().__init__(parent)
         self.label = label
         self.dial_size = size
         self.level: int = -1
         self.charging: bool = False
+        self._accent = COLOR_JBL_ORANGE
+        self._track = "#222530"
+        self._text_primary = COLOR_TEXT_PRIMARY
+        self._text_secondary = COLOR_TEXT_SECONDARY
         self.setFixedSize(size, size + 24)
+
+    def set_palette(self, pal: SidebarPalette):
+        self._accent = pal.accent
+        self._track = pal.surface_alt
+        self._text_primary = pal.text_primary
+        self._text_secondary = pal.text_secondary
+        self.update()
 
     def set_state(self, level: int, charging: bool = False):
         self.level = level
@@ -47,69 +56,76 @@ class CircularDial(QWidget):
     def _get_level_color(self, level: int) -> QColor:
         if level <= 15:
             return QColor(COLOR_ACCENT_RED)
-        elif level <= 35:
+        if level <= 35:
             return QColor(COLOR_ACCENT_YELLOW)
-        elif level <= 70:
-            return QColor(COLOR_JBL_ORANGE)
-        else:
-            return QColor(COLOR_ACCENT_GREEN)
+        if level <= 70:
+            return QColor(self._accent)
+        return QColor(COLOR_ACCENT_GREEN)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         w = self.dial_size
-        rect = QRectF(10, 10, w - 20, w - 20)
-        thickness = 8
+        rect = QRectF(12, 12, w - 24, w - 24)
+        thickness = 9
 
-        # 1. Background Arc (Track)
-        track_pen = QPen(QColor("#222530"), thickness)
+        # Track arc (270 deg)
+        track_pen = QPen(QColor(self._track), thickness)
         track_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
-        # 270 degree sweep from 225 deg to -45 deg
         start_angle = 225 * 16
         span_angle = -270 * 16
         painter.drawArc(rect, start_angle, span_angle)
 
-        # 2. Foreground Arc (Active Level)
+        # Glow + Active Arc
         if self.level >= 0:
             pct = min(100, max(0, self.level))
             active_span = int(-270 * 16 * (pct / 100.0))
             level_color = self._get_level_color(pct)
 
-            fg_pen = QPen(level_color, thickness)
+            glow_col = QColor(level_color)
+            glow_col.setAlpha(45)
+            glow_pen = QPen(glow_col, thickness + 6)
+            glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(glow_pen)
+            painter.drawArc(rect, start_angle, active_span)
+
+            grad = QLinearGradient(0, w, w, 0)
+            grad.setColorAt(0.0, QColor(self._accent))
+            grad.setColorAt(1.0, level_color)
+            fg_pen = QPen(grad, thickness)
             fg_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(fg_pen)
             painter.drawArc(rect, start_angle, active_span)
 
-        # 3. Center Text (Percentage & Charging Icon)
-        painter.setPen(QColor(COLOR_TEXT_PRIMARY))
-        font = QFont("sans-serif", 16 if w >= 120 else 12, QFont.Weight.Bold)
+        # Center percentage text
+        painter.setPen(QColor(self._text_primary))
+        font = QFont()
+        font.setPixelSize(22 if w >= 120 else 15)
+        font.setBold(True)
         painter.setFont(font)
 
         if self.level >= 0:
-            text = f"{self.level}%"
-            if self.charging:
-                text = f"{self.level}% (CHG)"
+            text = f"{self.level}%" + (" ⚡" if self.charging else "")
         else:
             text = "──"
 
-        center_rect = QRectF(10, 10, w - 20, w - 20)
-        painter.drawText(center_rect, Qt.AlignmentFlag.AlignCenter, text)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
-        # 4. Bottom Label
-        painter.setPen(QColor(COLOR_TEXT_SECONDARY))
-        lbl_font = QFont("sans-serif", 9, QFont.Weight.DemiBold)
+        # Caption
+        painter.setPen(QColor(self._text_secondary))
+        lbl_font = QFont()
+        lbl_font.setPixelSize(10)
+        lbl_font.setBold(True)
         painter.setFont(lbl_font)
-        lbl_rect = QRectF(0, w - 2, w, 24)
+        lbl_rect = QRectF(0, w - 4, w, 24)
         painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, self.label)
+        painter.end()
 
 
 class BatteryGaugeWidget(QWidget):
-    """
-    Battery status panel that automatically switches between
-    single battery dial and TWS Trio (Left, Right, Case).
-    """
+    """Battery status panel switching automatically between Single and TWS Trio rings."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -118,34 +134,32 @@ class BatteryGaugeWidget(QWidget):
 
         self._main_layout = QVBoxLayout(self)
         self._main_layout.setContentsMargins(18, 16, 18, 16)
-        self._main_layout.setSpacing(12)
+        self._main_layout.setSpacing(10)
 
-        # Header Title
         title_box = QHBoxLayout()
-        title_lbl = QLabel("POWER & BATTERY")
-        title_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;")
-        title_box.addWidget(title_lbl)
+        self.title_lbl = QLabel("POWER & BATTERY")
+        self.title_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;"
+        )
+        title_box.addWidget(self.title_lbl)
         title_box.addStretch()
 
         self.status_lbl = QLabel("Ready")
-        self.status_lbl.setStyleSheet(f"font-size: 11px; color: {COLOR_TEXT_SECONDARY};")
+        self.status_lbl.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {COLOR_TEXT_SECONDARY};")
         title_box.addWidget(self.status_lbl)
         self._main_layout.addLayout(title_box)
 
-        # Dials container
         self.dials_layout = QHBoxLayout()
         self.dials_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.dials_layout.setSpacing(24)
+        self.dials_layout.setSpacing(22)
         self._main_layout.addLayout(self.dials_layout)
 
-        # Single dial
-        self.single_dial = CircularDial(label="HEADSET", size=130)
+        self.single_dial = CircularDial(label="HEADSET", size=136)
         self.dials_layout.addWidget(self.single_dial)
 
-        # TWS Dials (Left, Right, Case)
-        self.dial_left = CircularDial(label="LEFT", size=95)
-        self.dial_right = CircularDial(label="RIGHT", size=95)
-        self.dial_case = CircularDial(label="CASE", size=95)
+        self.dial_left = CircularDial(label="LEFT", size=96)
+        self.dial_right = CircularDial(label="RIGHT", size=96)
+        self.dial_case = CircularDial(label="CASE", size=96)
 
         self.dial_left.hide()
         self.dial_right.hide()
@@ -156,8 +170,17 @@ class BatteryGaugeWidget(QWidget):
         self.dials_layout.addWidget(self.dial_case)
         self._main_layout.addStretch()
 
+    def apply_palette(self, pal: SidebarPalette):
+        self.title_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 1px;"
+        )
+        self.status_lbl.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {pal.text_secondary};"
+        )
+        for dial in (self.single_dial, self.dial_left, self.dial_right, self.dial_case):
+            dial.set_palette(pal)
+
     def update_from_state(self, state):
-        """Update dial readings based on HeadsetState."""
         is_tws = state.shows_tws_trio
 
         if is_tws:

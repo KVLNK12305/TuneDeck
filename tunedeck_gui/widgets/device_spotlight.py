@@ -1,93 +1,77 @@
 """
-Device Spotlight Widget — Displays high-fidelity product imagery and hardware specs.
+Device Spotlight Hero Card — Product Imagery, Capability Chips, & Live OS Audio Slider.
 """
 
 from pathlib import Path
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import (
-    QPixmap,
-    QPainter,
-    QPainterPath,
-    QColor,
-    QPen,
-)
-from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QLabel,
-    QFrame,
-)
+from typing import Optional
 
-from jblpc.models import DeviceProfile, DeviceCategory, ProtocolFamily
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from jblpc.models import DeviceCategory, DeviceProfile, ProtocolFamily
+from jblpc.system_audio import get_system_volume, set_system_volume, toggle_system_mute
+from ..caelestia_theme import SidebarPalette
 from ..theme import (
-    COLOR_BG_DARK,
-    COLOR_BG_CARD,
     COLOR_BG_CARD_ALT,
+    COLOR_BG_DARK,
     COLOR_BORDER,
     COLOR_JBL_ORANGE,
+    COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED,
 )
+from .fancy_controls import DeckTrackSlider
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "devices"
-IMG_W, IMG_H = 238, 150
+IMG_W, IMG_H = 250, 156
 
 
 def get_device_image_path(profile: DeviceProfile) -> Path:
     """Return the product image path matching the model or category."""
-    # 1. Exact model id image
     model_img = ASSETS_DIR / f"{profile.model_id}.jpg"
     if model_img.exists():
         return model_img
 
-    # 2. Family match
     mid = profile.model_id.lower()
     name = profile.display_name.lower()
 
     if profile.category == DeviceCategory.PARTYBOX or "partybox" in mid or "partybox" in name:
         return ASSETS_DIR / "partybox.jpg"
-    elif profile.category == DeviceCategory.SPEAKER or "flip" in mid or "charge" in mid or "xtreme" in mid or "boombox" in mid or "pulse" in mid:
+    elif profile.category == DeviceCategory.SPEAKER or any(
+        k in mid for k in ("flip", "charge", "xtreme", "boombox", "pulse")
+    ):
         return ASSETS_DIR / "speaker.jpg"
-    elif profile.category == DeviceCategory.TWS or "tws" in mid or "buds" in mid or "beam" in mid or "flex" in mid:
+    elif profile.category == DeviceCategory.TWS or any(
+        k in mid for k in ("tws", "buds", "beam", "flex")
+    ):
         return ASSETS_DIR / "tws.jpg"
-    else:
-        return ASSETS_DIR / "headphones.jpg"
+    return ASSETS_DIR / "headphones.jpg"
 
 
 class DeviceSpotlightWidget(QWidget):
-    """
-    Displays the actual hardware product picture, category badge,
-    and capability tags for the currently selected JBL model.
-    """
+    """Hero card showcasing hardware photo, capability badges, and live OS output volume slider."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("cardFrame")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedWidth(270)
+        self.setFixedWidth(286)
+        self._pal = SidebarPalette()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        # Header Title
         title_box = QHBoxLayout()
-        header_lbl = QLabel("DEVICE SPOTLIGHT")
-        header_lbl.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;")
-        title_box.addWidget(header_lbl)
+        self.header_lbl = QLabel("HARDWARE")
+        self.header_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px;"
+        )
+        title_box.addWidget(self.header_lbl)
         title_box.addStretch()
 
         self.protocol_tag = QLabel("AIROHA RACE")
-        self.protocol_tag.setStyleSheet(f"""
-            font-size: 9px;
-            font-weight: 700;
-            color: {COLOR_JBL_ORANGE};
-            background-color: rgba(255, 102, 0, 0.12);
-            padding: 2px 6px;
-            border-radius: 4px;
-        """)
         title_box.addWidget(self.protocol_tag)
         layout.addLayout(title_box)
 
@@ -95,63 +79,99 @@ class DeviceSpotlightWidget(QWidget):
         self.img_frame = QLabel()
         self.img_frame.setFixedHeight(IMG_H + 2)
         self.img_frame.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img_frame.setStyleSheet(f"""
-            QLabel {{
-                background-color: {COLOR_BG_DARK};
-                border: 1px solid {COLOR_BORDER};
-                border-radius: 10px;
-            }}
-        """)
         layout.addWidget(self.img_frame)
 
-        # Device Model Title
+        # Model Title + Category
         self.name_lbl = QLabel("JBL Tune 770NC")
-        self.name_lbl.setStyleSheet(f"font-size: 15px; font-weight: 800; color: {COLOR_TEXT_PRIMARY};")
+        self.name_lbl.setStyleSheet(f"font-size: 16px; font-weight: 800; color: {COLOR_TEXT_PRIMARY};")
         self.name_lbl.setWordWrap(True)
         layout.addWidget(self.name_lbl)
 
-        # Category subtitle
         self.cat_lbl = QLabel("Over-Ear Headphones")
         self.cat_lbl.setStyleSheet(f"font-size: 11px; color: {COLOR_TEXT_SECONDARY};")
         layout.addWidget(self.cat_lbl)
 
-        # Feature pills container with pre-allocated labels (3 per row)
+        # Feature chips (2 rows x 3)
         self.features_layout = QVBoxLayout()
-        self.features_layout.setSpacing(4)
+        self.features_layout.setSpacing(5)
         layout.addLayout(self.features_layout)
         tag_rows = []
         for _ in range(2):
             row = QHBoxLayout()
-            row.setSpacing(4)
+            row.setSpacing(5)
             self.features_layout.addLayout(row)
             tag_rows.append(row)
 
         self.tag_labels: list[QLabel] = []
         for i in range(6):
             lbl = QLabel()
-            lbl.setStyleSheet(f"""
-                font-size: 10px;
-                font-weight: 600;
-                color: {COLOR_TEXT_SECONDARY};
-                background-color: {COLOR_BG_CARD_ALT};
-                border: 1px solid {COLOR_BORDER};
-                padding: 3px 6px;
-                border-radius: 4px;
-            """)
             lbl.hide()
             tag_rows[i // 3].addWidget(lbl)
             self.tag_labels.append(lbl)
 
         for row in tag_rows:
             row.addStretch()
+
+        # Live OS Audio Output Volume Slider (cross-platform)
+        vol_hdr = QLabel("OUTPUT VOLUME")
+        vol_hdr.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_MUTED}; letter-spacing: 1px; margin-top: 6px;"
+        )
+        layout.addWidget(vol_hdr)
+        self._vol_hdr = vol_hdr
+
+        self.volume_slider = DeckTrackSlider(
+            label="Output", icon="volume", min_val=0, max_val=100, value=60, unit="%"
+        )
+        self.volume_slider.value_changed.connect(set_system_volume)
+        self.volume_slider.icon_clicked.connect(self._on_mute_toggle)
+        layout.addWidget(self.volume_slider)
+        self.sync_volume()
+
         layout.addStretch()
+        self.apply_palette(self._pal)
+
+    def sync_volume(self) -> None:
+        vol, muted = get_system_volume()
+        self.volume_slider.set_muted(muted)
+        if vol is not None:
+            self.volume_slider.set_value(vol, emit=False)
+
+    def _on_mute_toggle(self) -> None:
+        toggle_system_mute()
+        self.sync_volume()
+
+    def apply_palette(self, pal: SidebarPalette) -> None:
+        self._pal = pal
+        self.header_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 1px;"
+        )
+        self._vol_hdr.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 1px; margin-top: 6px;"
+        )
+        ac = QColor(pal.accent)
+        self.protocol_tag.setStyleSheet(
+            f"font-size: 9px; font-weight: 700; color: {pal.accent}; "
+            f"background-color: rgba({ac.red()}, {ac.green()}, {ac.blue()}, 34); "
+            "padding: 3px 8px; border-radius: 6px;"
+        )
+        self.img_frame.setStyleSheet(
+            f"QLabel {{ background-color: {pal.background}; border: 1px solid {pal.border}; border-radius: 12px; }}"
+        )
+        self.name_lbl.setStyleSheet(f"font-size: 16px; font-weight: 800; color: {pal.text_primary};")
+        self.cat_lbl.setStyleSheet(f"font-size: 11px; color: {pal.text_secondary};")
+        for lbl in self.tag_labels:
+            lbl.setStyleSheet(
+                f"font-size: 10px; font-weight: 600; color: {pal.text_secondary}; "
+                f"background-color: {pal.surface_alt}; padding: 3px 8px; border-radius: 8px;"
+            )
+        self.volume_slider.set_palette(pal)
 
     def update_from_state(self, state):
         """Update product image, model details, and hardware feature tags."""
         profile = state.profile
         self.name_lbl.setText(profile.display_name)
         self.cat_lbl.setText(profile.category.value)
-        # Short tag that fits the card; the full protocol name goes in the tooltip.
         if profile.protocol_family == ProtocolFamily.AIROHA_RACE:
             self.protocol_tag.setText("AIROHA RACE")
             self.protocol_tag.setToolTip(profile.protocol_family.value)
@@ -161,37 +181,31 @@ class DeviceSpotlightWidget(QWidget):
                 f"{profile.protocol_family.value}: hardware control is not implemented yet"
             )
 
-        # Load and render device product image with rounded corners
         img_path = get_device_image_path(profile)
         if img_path.exists():
             pix = QPixmap(str(img_path))
             scaled = pix.scaled(
-                IMG_W, IMG_H,
+                IMG_W,
+                IMG_H,
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation
+                Qt.TransformationMode.SmoothTransformation,
             )
-
-            # Mask with rounded corners
             rounded = QPixmap(IMG_W, IMG_H)
             rounded.fill(Qt.GlobalColor.transparent)
             painter = QPainter(rounded)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
             path = QPainterPath()
-            path.addRoundedRect(0, 0, IMG_W, IMG_H, 10, 10)
+            path.addRoundedRect(0, 0, IMG_W, IMG_H, 12, 12)
             painter.setClipPath(path)
-            # Center cropped
             offset_x = (scaled.width() - IMG_W) // 2
             offset_y = (scaled.height() - IMG_H) // 2
             painter.drawPixmap(0, 0, scaled, offset_x, offset_y, IMG_W, IMG_H)
             painter.end()
-
             self.img_frame.setPixmap(rounded)
         else:
             self.img_frame.clear()
             self.img_frame.setText("No Image Available")
 
-        # Update static feature tags
         tags = []
         if profile.has_anc:
             tags.append("ANC")

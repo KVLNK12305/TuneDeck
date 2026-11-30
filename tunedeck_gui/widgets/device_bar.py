@@ -1,116 +1,155 @@
 """
-Device status header bar with model switcher, connection toggles, and power-off.
+Modern Audio Studio Header Bar with Status Pill, Model Switcher, Theme Sync & Quick Deck trigger.
 """
 
 from pathlib import Path
+from typing import Optional
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QWidget,
+    QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QComboBox,
     QMessageBox,
-    QCheckBox,
+    QPushButton,
+    QWidget,
 )
 
 from jblpc.models import SUPPORTED_MODELS
+from ..caelestia_theme import SidebarPalette
+from ..icons import render_icon_pixmap
 from ..theme import (
+    COLOR_ACCENT_GREEN,
+    COLOR_ACCENT_RED,
     COLOR_BG_CARD,
     COLOR_BORDER,
     COLOR_JBL_ORANGE,
-    COLOR_ACCENT_GREEN,
-    COLOR_ACCENT_RED,
-    COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED,
 )
 
 
 class DeviceBarWidget(QWidget):
-    """
-    Top status bar displaying device identity, model selection,
-    simulation mode toggle, and power controls.
-    """
-    model_switched = Signal(str)           # model name
-    simulation_toggled = Signal(bool)      # is_sim
-    connect_requested = Signal()           # connect
-    disconnect_requested = Signal()        # disconnect
-    power_off_requested = Signal()         # power off
+    """Top studio header displaying device identity, model selector, theme sync, and quick tools."""
+
+    model_switched = Signal(str)
+    simulation_toggled = Signal(bool)
+    connect_requested = Signal()
+    disconnect_requested = Signal()
+    power_off_requested = Signal()
+    theme_sync_toggled = Signal(bool)
+    deck_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(56)
-        self.setStyleSheet(f"""
-            DeviceBarWidget {{
-                background-color: {COLOR_BG_CARD};
-                border-bottom: 1px solid {COLOR_BORDER};
-            }}
-        """)
+        self.setFixedHeight(60)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._pal = SidebarPalette()
+        self._connected = True
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 0, 20, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
-        # Brand / Logo
         logo_path = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
         if logo_path.is_file():
             logo_pix = QPixmap(str(logo_path)).scaled(
-                24, 24, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                26, 26, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
             )
             logo_img = QLabel()
             logo_img.setPixmap(logo_pix)
             logo_img.setToolTip("TuneDeck")
             layout.addWidget(logo_img)
 
-        logo_lbl = QLabel("TUNEDECK")
-        logo_lbl.setStyleSheet(f"font-size: 15px; font-weight: 900; color: {COLOR_JBL_ORANGE}; letter-spacing: 1.5px;")
-        layout.addWidget(logo_lbl)
+        self.brand_lbl = QLabel("TUNEDECK")
+        self.brand_lbl.setStyleSheet(
+            f"font-size: 15px; font-weight: 900; color: {COLOR_JBL_ORANGE}; letter-spacing: 1.5px;"
+        )
+        layout.addWidget(self.brand_lbl)
 
-        # Connection status dot & label
+        # Status pill badge
+        self.status_pill = QWidget()
+        sp_lay = QHBoxLayout(self.status_pill)
+        sp_lay.setContentsMargins(10, 4, 11, 4)
+        sp_lay.setSpacing(6)
         self.status_dot = QLabel("●")
-        self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_GREEN}; font-size: 14px;")
-        layout.addWidget(self.status_dot)
-
+        self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_GREEN}; font-size: 11px;")
+        sp_lay.addWidget(self.status_dot)
         self.status_text = QLabel("Connected")
-        self.status_text.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {COLOR_TEXT_PRIMARY};")
-        layout.addWidget(self.status_text)
-
-        layout.addSpacing(10)
+        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_ACCENT_GREEN};")
+        sp_lay.addWidget(self.status_text)
+        layout.addWidget(self.status_pill)
 
         # Model Selector Dropdown
-        layout.addWidget(QLabel("Model:"))
         self.model_combo = QComboBox()
-        self.model_combo.setMinimumWidth(180)
+        self.model_combo.setMinimumWidth(190)
         for profile in SUPPORTED_MODELS:
             self.model_combo.addItem(profile.display_name, profile.display_name)
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
         layout.addWidget(self.model_combo)
 
-        # Simulator Checkbox
-        self.sim_check = QCheckBox("Simulation Mode")
+        self.sim_check = QCheckBox("Sim")
+        self.sim_check.setToolTip("Toggle Simulation Mode without physical hardware")
         self.sim_check.setChecked(True)
-        self.sim_check.setStyleSheet(f"font-size: 12px; color: {COLOR_TEXT_SECONDARY};")
+        self.sim_check.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {COLOR_TEXT_SECONDARY};")
         self.sim_check.toggled.connect(self.simulation_toggled.emit)
         layout.addWidget(self.sim_check)
 
         layout.addStretch()
 
-        # Connect / Disconnect button
+        # Quick Deck trigger button
+        self.deck_btn = QPushButton("Quick Deck")
+        self.deck_btn.setObjectName("subtlePill")
+        self.deck_btn.setToolTip("Toggle floating Quick Control Deck")
+        self.deck_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.deck_btn.clicked.connect(self.deck_requested.emit)
+        layout.addWidget(self.deck_btn)
+
+        # Dynamic System Theme Sync toggle
+        self.theme_btn = QPushButton("System Theme")
+        self.theme_btn.setObjectName("subtlePill")
+        self.theme_btn.setCheckable(True)
+        self.theme_btn.setChecked(True)
+        self.theme_btn.setToolTip("Sync accent colors with Caelestia / Desktop palette (or toggle to JBL Onyx)")
+        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.toggled.connect(self._on_theme_toggled)
+        layout.addWidget(self.theme_btn)
+
+        # Connect / Disconnect pill
         self.conn_btn = QPushButton("Disconnect")
         self.conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.conn_btn.clicked.connect(self._on_conn_toggle)
         layout.addWidget(self.conn_btn)
 
-        # Power Off Button
+        # Subtle Power Off icon button
         self.power_btn = QPushButton("Power Off")
         self.power_btn.setObjectName("dangerButton")
         self.power_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.power_btn.clicked.connect(self._on_power_off_click)
         layout.addWidget(self.power_btn)
 
-        self._connected = True
+        self.apply_palette(self._pal)
+
+    def apply_palette(self, pal: SidebarPalette) -> None:
+        self._pal = pal
+        self.setStyleSheet(
+            f"DeviceBarWidget {{ background-color: {pal.surface}; border-bottom: 1px solid {pal.border}; }}"
+        )
+        self.brand_lbl.setStyleSheet(
+            f"font-size: 15px; font-weight: 900; color: {pal.accent}; letter-spacing: 1.5px;"
+        )
+        self.deck_btn.setIcon(QIcon(render_icon_pixmap("sparkles", size=14, color_hex=pal.text_secondary)))
+        col_th = pal.accent_text if self.theme_btn.isChecked() else pal.text_secondary
+        self.theme_btn.setIcon(QIcon(render_icon_pixmap("lua", size=14, color_hex=col_th)))
+        self.power_btn.setIcon(QIcon(render_icon_pixmap("power", size=14, color_hex=pal.error)))
+        self.update_connection_state(self._connected)
+
+    def _on_theme_toggled(self, checked: bool):
+        self.theme_btn.setText("System Theme" if checked else "JBL Onyx")
+        col = self._pal.accent_text if checked else self._pal.text_secondary
+        self.theme_btn.setIcon(QIcon(render_icon_pixmap("lua", size=14, color_hex=col)))
+        self.theme_sync_toggled.emit(checked)
 
     def _on_model_changed(self, text: str):
         if text:
@@ -136,18 +175,23 @@ class DeviceBarWidget(QWidget):
     def update_connection_state(self, connected: bool, message: str = ""):
         self._connected = connected
         if connected:
-            self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_GREEN}; font-size: 14px;")
-            self.status_text.setText("Connected")
-            self.status_text.setToolTip(message)
+            col = self._pal.success
+            bg = "rgba(0, 230, 118, 0.12)"
+            txt = "Connected"
             self.conn_btn.setText("Disconnect")
             self.power_btn.setEnabled(True)
         else:
-            self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_RED}; font-size: 14px;")
-            # Short label; the full reason is shown in the main window's banner
-            self.status_text.setText("Not connected")
-            self.status_text.setToolTip(message)
+            col = self._pal.error
+            bg = "rgba(255, 61, 87, 0.12)"
+            txt = "Not connected"
             self.conn_btn.setText("Connect")
             self.power_btn.setEnabled(False)
+
+        self.status_pill.setStyleSheet(f"background-color: {bg}; border-radius: 11px;")
+        self.status_dot.setStyleSheet(f"color: {col}; font-size: 11px;")
+        self.status_text.setText(txt)
+        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {col};")
+        self.status_text.setToolTip(message)
 
     def set_active_model(self, model_name: str):
         idx = self.model_combo.findText(model_name)

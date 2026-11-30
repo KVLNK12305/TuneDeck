@@ -129,6 +129,12 @@ def test_equalizer_presets_and_sliders(gui_instance):
     assert errors, "Expected controller error to propagate to GUI"
     assert win.eq_widget.sliders[0].value() == -4
 
+    # Direct manipulation on SplineCurveVisualizer updates slider + headroom trim
+    win.eq_widget.visualizer.node_changed.emit(1, 6)
+    qapp.processEvents()
+    assert win.eq_widget.sliders[1].value() == 6
+    assert "Trim:" in win.eq_widget.headroom_badge.text()
+
 
 def test_tws_earbuds_mode_switch(gui_instance):
     """Test switching to a TWS Earbuds model dynamically enables Trio battery dials."""
@@ -188,6 +194,7 @@ def test_health_panel_synthetic_data(gui_instance, tmp_path):
 
     assert win.health_panel.card_efc.val_lbl.text() != "──"
     assert "CONFIDENCE:" in win.health_panel.confidence_badge.text()
+    assert len(win.health_panel.history_chart._points) >= 2
 
 
 def test_cross_platform_lock(tmp_path):
