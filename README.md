@@ -11,9 +11,9 @@ A terminal, desktop, tray sidebar, and CLI controller for JBL headphones that us
 
 ## What's New in v0.3.0
 
-- **Quick Tray Sidebar (`tunedeck-sidebar`)**: Persistent tray icon and floating control popover with live battery arc ring, vector ANC mode switcher, drag/scroll PipeWire volume bar, and mini-curve EQ preset pills — keeping advanced 10-band curves and battery health charts one click away in the full app.
-- **Lua Scriptable & Hardware-Safe**: Customize quick toggles, buttons, sliders, presets, and connect/battery hooks in `~/.config/tunedeck/init.lua` inside a sandboxed VM (no raw Bluetooth opcodes, automatic digital headroom scaling, rate-limited hardware writes), or drag-to-reorder and swap icons directly from the UI.
-- **Wayland / Hyprland + Caelestia Sync**: Adapts live to Caelestia color schemes, supports instant hot-reload, and includes a one-command Arch setup with a persistent `systemd --user` daemon ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md)).
+- **Quick Tray Deck (`tunedeck-sidebar`)**: Persistent tray icon and compact Quick Settings deck across **Linux (Wayland/X11)** and **Windows 10/11** — live battery badge, ANC mode controls, drag/scroll OS volume slider (`wpctl` / `pactl` / `amixer` / Windows CoreAudio), and mini-curve EQ preset pills, with deep links into Full EQ / Battery Health only when needed.
+- **Customizable & Safe**: Script custom toggles, buttons, sliders, presets, and hooks in `init.lua` inside a sandboxed VM (works with built-in defaults even without Lua installed), or toggle inline edit mode to drag-reorder tiles and swap icons live.
+- **Desktop Integration**: Syncs automatically with Caelestia, `pywal`, Windows accent color, or system palette, plus one-command persistent tray setup across Linux DEs (`scripts/install-launcher.sh`), Hyprland (`scripts/setup-hyprland.sh`), and Windows (`scripts/install-windows.ps1`).
 
 ## Status
 
@@ -46,11 +46,11 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[gui]"
 ```
 
-For Arch Linux + Hyprland + Caelestia dots, run the one-command sidebar setup (`luajit` recommended for Lua customization):
+One-command persistent tray deck & app launcher setup:
 
-```bash
-./scripts/setup-hyprland.sh
-```
+- **Linux (GNOME, KDE, XFCE, Sway, Cosmic, SteamOS):** `./scripts/install-launcher.sh`
+- **Arch + Hyprland + Caelestia:** `./scripts/setup-hyprland.sh` ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md))
+- **Windows 10/11:** `powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1`
 
 Pair your headphones in your system Bluetooth settings first.
 
