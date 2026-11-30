@@ -583,6 +583,39 @@ class HeadsetController:
 
     # ─── EQ ──────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _preset_bands_for_profile(profile: DeviceProfile, preset: EQPreset) -> list[int]:
+        """Return default band gains matching a preset for the profile's band count."""
+        num_bands = len(profile.eq_band_frequencies)
+        if num_bands == 10:
+            curves = {
+                EQPreset.FLAT:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                EQPreset.JAZZ:  [4, 2, 0, 2, -2, -2, 0, 2, 3, 4],
+                EQPreset.VOCAL: [-2, 0, 2, 4, 4, 3, 2, 0, -1, -2],
+                EQPreset.BASS:  [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+                EQPreset.CLUB:  [4, 3, 2, 0, -2, -2, 0, 2, 3, 4],
+            }
+            return list(curves.get(preset, [0] * 10))
+        if num_bands == 5:
+            curves = {
+                EQPreset.FLAT:  [0, 0, 0, 0, 0],
+                EQPreset.JAZZ:  [3, 1, -1, 1, 3],
+                EQPreset.VOCAL: [-1, 2, 4, 2, -1],
+                EQPreset.BASS:  [5, 3, 0, 0, 0],
+                EQPreset.CLUB:  [3, 1, -1, 2, 3],
+            }
+            return list(curves.get(preset, [0] * 5))
+        if num_bands == 3:
+            curves = {
+                EQPreset.FLAT:  [0, 0, 0],
+                EQPreset.JAZZ:  [2, -1, 2],
+                EQPreset.VOCAL: [-2, 3, 0],
+                EQPreset.BASS:  [5, 1, -1],
+                EQPreset.CLUB:  [3, 0, 2],
+            }
+            return list(curves.get(preset, [0] * 3))
+        return [0] * num_bands
+
     def set_eq_preset(self, preset: EQPreset) -> bool:
         """Set an EQ preset."""
         self.last_error = None
@@ -594,39 +627,11 @@ class HeadsetController:
             self._notify()
             return False
 
+        preset_bands = self._preset_bands_for_profile(p, preset)
+
         if self._simulate:
             self.state.eq_preset = preset
-            num_bands = len(p.eq_band_frequencies)
-            if num_bands == 10:
-                preset_curves = {
-                    EQPreset.FLAT:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                    EQPreset.JAZZ:  [4, 2, 0, 2, -2, -2, 0, 2, 3, 4],
-                    EQPreset.VOCAL: [-2, 0, 2, 4, 4, 3, 2, 0, -1, -2],
-                    EQPreset.BASS:  [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
-                    EQPreset.CLUB:  [4, 3, 2, 0, -2, -2, 0, 2, 3, 4],
-                }
-                self.state.eq_bands = preset_curves.get(preset, [0] * 10)
-            elif num_bands == 5:
-                preset_curves = {
-                    EQPreset.FLAT:  [0, 0, 0, 0, 0],
-                    EQPreset.JAZZ:  [3, 1, -1, 1, 3],
-                    EQPreset.VOCAL: [-1, 2, 4, 2, -1],
-                    EQPreset.BASS:  [5, 3, 0, 0, 0],
-                    EQPreset.CLUB:  [3, 1, -1, 2, 3],
-                }
-                self.state.eq_bands = preset_curves.get(preset, [0] * 5)
-            elif num_bands == 3:
-                preset_curves = {
-                    EQPreset.FLAT:  [0, 0, 0],
-                    EQPreset.JAZZ:  [2, -1, 2],
-                    EQPreset.VOCAL: [-2, 3, 0],
-                    EQPreset.BASS:  [5, 1, -1],
-                    EQPreset.CLUB:  [3, 0, 2],
-                }
-                self.state.eq_bands = preset_curves.get(preset, [0] * 3)
-            else:
-                self.state.eq_bands = [0] * num_bands
-
+            self.state.eq_bands = preset_bands
             self._add_log(f"🎚️ EQ preset → {EQ_PRESET_NAMES.get(preset, 'Custom')}")
             self._notify()
             return True
@@ -647,6 +652,7 @@ class HeadsetController:
         if success:
             # Sent, but the device does not acknowledge OP_EQ_SET, so it is unconfirmed.
             self.state.eq_preset = preset
+            self.state.eq_bands = preset_bands
             self._add_log(f"🎚️ EQ preset → {EQ_PRESET_NAMES.get(preset, 'Custom')} (sent, unconfirmed)")
             self._notify()
             return True

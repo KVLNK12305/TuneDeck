@@ -252,7 +252,7 @@ class MainWindow(QMainWindow):
         self.noise_control.mode_changed.connect(self.bridge.set_noise_mode)
         self.eq_widget.band_adjusted.connect(self.bridge.set_eq_band)
         self.eq_widget.preset_selected.connect(self.bridge.set_eq_preset)
-        self.eq_widget.save_requested.connect(self.bridge.save_eq_to_config)
+        self.eq_widget.save_requested.connect(lambda: self.bridge.save_eq_to_config(self.eq_widget.current_bands))
 
         self.health_panel.synthetic_requested.connect(self.bridge.generate_synthetic_history)
 
@@ -297,6 +297,8 @@ class MainWindow(QMainWindow):
 
     def _on_error_occurred(self, error_msg: str):
         self.status_bar.showMessage(f"Error: {error_msg}", 6000)
+        if "EQ" in error_msg or "TUNEDECK_EXPERIMENTAL" in error_msg:
+            self.eq_widget.set_notice(error_msg, is_error=True)
 
     def _on_power_off_completed(self):
         self.status_bar.showMessage("Device safely powered off", 8000)
@@ -304,7 +306,7 @@ class MainWindow(QMainWindow):
             self.tray_icon.showMessage("TuneDeck", "Device has powered off.", QSystemTrayIcon.MessageIcon.Information, 3000)
 
     def _on_save_shortcut(self):
-        self.bridge.save_eq_to_config()
+        self.bridge.save_eq_to_config(self.eq_widget.current_bands)
         self.status_bar.showMessage("Equalizer configuration saved to config.json", 4000)
 
     def open_tab(self, tab_name: str) -> None:

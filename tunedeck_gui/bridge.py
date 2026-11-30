@@ -209,7 +209,9 @@ class GuiControllerBridge(QObject):
         """Change noise control mode."""
         def _worker():
             try:
-                self.controller.set_noise_mode(mode)
+                ok = self.controller.set_noise_mode(mode)
+                if not ok and self.controller.last_error:
+                    self.signals.error_occurred.emit(self.controller.last_error)
                 self.signals.state_updated.emit(self.controller.state)
             except UnsupportedCommandError as e:
                 self.signals.error_occurred.emit(str(e))
@@ -222,7 +224,11 @@ class GuiControllerBridge(QObject):
         """Apply EQ preset."""
         def _worker():
             try:
-                self.controller.set_eq_preset(preset)
+                ok = self.controller.set_eq_preset(preset)
+                if not ok:
+                    if self.controller.last_error:
+                        self.signals.error_occurred.emit(self.controller.last_error)
+                    return
                 self.signals.state_updated.emit(self.controller.state)
             except UnsupportedCommandError as e:
                 self.signals.error_occurred.emit(str(e))
@@ -238,7 +244,11 @@ class GuiControllerBridge(QObject):
                 bands = list(self.controller.state.eq_bands)
                 if 0 <= band_idx < len(bands):
                     bands[band_idx] = max(-12, min(12, gain_db))
-                    self.controller.set_eq_bands(bands)
+                    ok = self.controller.set_eq_bands(bands)
+                    if not ok:
+                        if self.controller.last_error:
+                            self.signals.error_occurred.emit(self.controller.last_error)
+                        return
                     self.signals.state_updated.emit(self.controller.state)
             except UnsupportedCommandError as e:
                 self.signals.error_occurred.emit(str(e))
@@ -251,7 +261,11 @@ class GuiControllerBridge(QObject):
         """Set all band gains simultaneously."""
         def _worker():
             try:
-                self.controller.set_eq_bands(bands)
+                ok = self.controller.set_eq_bands(bands)
+                if not ok:
+                    if self.controller.last_error:
+                        self.signals.error_occurred.emit(self.controller.last_error)
+                    return
                 self.signals.state_updated.emit(self.controller.state)
             except UnsupportedCommandError as e:
                 self.signals.error_occurred.emit(str(e))
@@ -260,12 +274,15 @@ class GuiControllerBridge(QObject):
 
         self._spawn(_worker)
 
-    def save_eq_to_config(self):
+    def save_eq_to_config(self, bands: Optional[list[int]] = None):
         """Persist active EQ preset and band levels to config file."""
         def _worker():
             try:
                 cfg = load_config()
-                cfg["eq_preset"] = int(self.controller.state.eq_preset)
+                if bands is not None:
+                    self.controller.state.eq_bands = [max(-12, min(12, int(b))) for b in bands]
+                    self.controller.state.eq_preset = EQPreset.CUSTOM
+                cfg["eq_preset"] = self.controller.state.eq_preset_name
                 cfg["eq_bands"] = list(self.controller.state.eq_bands)
                 save_config(cfg)
                 self.signals.state_updated.emit(self.controller.state)

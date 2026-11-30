@@ -173,6 +173,7 @@ class SidebarWindow(QMainWindow):
         self._last_hotplug_attempt: float = 0.0
         self._shown_ts: float = 0.0
         self._pointer_inside: bool = False
+        self._full_gui_proc: Optional[subprocess.Popen] = None
 
         self._action_widgets: list[QWidget] = []
         self._preset_buttons: list[PresetCurvePill] = []
@@ -1121,6 +1122,10 @@ QLineEdit:focus {{
         self._append_log(f"✗ {message}")
 
     def _on_hotplug_tick(self) -> None:
+        if self._full_gui_proc is not None:
+            if self._full_gui_proc.poll() is None:
+                return  # Yield RFCOMM while full desktop app is open
+            self._full_gui_proc = None
         if self.bridge.controller.connected:
             return
         now = time.monotonic()
@@ -1145,10 +1150,13 @@ QLineEdit:focus {{
             subprocess.Popen(["xdg-open", path], start_new_session=True)
 
     def _open_full_gui(self, tab: str = "sound") -> None:
+        # Release single RFCOMM socket cleanly so the full desktop app can connect
+        if self.bridge.controller.connected and not self.bridge.simulate:
+            self.bridge.disconnect_device()
         args = ["--tab", tab]
         if self.bridge.simulate:
             args.append("--sim")
-        subprocess.Popen([sys.executable, "-m", "tunedeck_gui", *args], start_new_session=True)
+        self._full_gui_proc = subprocess.Popen([sys.executable, "-m", "tunedeck_gui", *args], start_new_session=True)
 
     def _quit_app(self) -> None:
         if self.tray_icon:

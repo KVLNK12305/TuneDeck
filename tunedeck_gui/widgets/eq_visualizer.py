@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QFrame,
 )
 
+from jblpc.controller import experimental_commands_enabled
 from jblpc.protocol import EQPreset, EQ_PRESET_NAMES
 from jblpc.models import EQType
 from ..theme import (
@@ -33,6 +34,7 @@ from ..theme import (
     COLOR_JBL_ORANGE,
     COLOR_JBL_ORANGE_HOVER,
     COLOR_ACCENT_CYAN,
+    COLOR_ACCENT_YELLOW,
     COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY,
     COLOR_TEXT_MUTED,
@@ -261,8 +263,30 @@ class EqualizerWidget(QWidget):
         self.save_btn.clicked.connect(self.save_requested.emit)
         preset_box.addWidget(self.save_btn)
 
+        # Inline status notice (shows experimental hint or errors cleanly)
+        self.eq_notice_lbl = QLabel("")
+        self.eq_notice_lbl.setWordWrap(True)
+        self.eq_notice_lbl.setVisible(False)
+        self.eq_notice_lbl.setStyleSheet(f"font-size: 11px; color: {COLOR_ACCENT_YELLOW};")
+        self._layout.addWidget(self.eq_notice_lbl)
+
         self._current_band_count = 10
         self._is_updating_ui = False
+
+    @property
+    def current_bands(self) -> list[int]:
+        """Current slider gains visible for the active model band count."""
+        return [s.value() for s in self.sliders[:self._current_band_count]]
+
+    def set_notice(self, message: str, is_error: bool = False) -> None:
+        """Show or clear an inline equalizer notice/error message."""
+        if not message:
+            self.eq_notice_lbl.setVisible(False)
+            return
+        col = "#FF3D57" if is_error else COLOR_ACCENT_YELLOW
+        self.eq_notice_lbl.setStyleSheet(f"font-size: 11px; color: {col};")
+        self.eq_notice_lbl.setText(message)
+        self.eq_notice_lbl.setVisible(True)
 
     def apply_palette(self, accent: str, bg_dark: str, text_secondary: str, text_muted: str):
         """Update spline & labels to match dynamic system/Caelestia palette."""
@@ -289,12 +313,23 @@ class EqualizerWidget(QWidget):
         if self._is_updating_ui:
             return
         self.gain_labels[idx].setText(f"{value:+d}" if value != 0 else "0")
-        current_gains = [s.value() for s in self.sliders]
-        self.visualizer.set_gains(current_gains)
+        self.visualizer.set_gains(self.current_bands)
         self.preset_badge.setText("Custom")
         self.band_adjusted.emit(idx, value)
 
     def _on_preset_click(self, preset: EQPreset):
+        # Preview curve visually right away, then notify controller/bridge
+        bands = PRESET_BANDS.get(preset, [0] * 10)[:self._current_band_count]
+        if len(bands) < self._current_band_count:
+            bands = bands + [0] * (self._current_band_count - len(bands))
+        self._is_updating_ui = True
+        for i, val in enumerate(bands):
+            if i < len(self.sliders):
+                self.sliders[i].setValue(val)
+                self.gain_labels[i].setText(f"{val:+d}" if val != 0 else "0")
+        self.visualizer.set_gains(bands)
+        self.preset_badge.setText(EQ_PRESET_NAMES.get(preset, "Custom"))
+        self._is_updating_ui = False
         self.preset_selected.emit(preset)
 
     def update_from_state(self, state):
@@ -304,6 +339,9 @@ class EqualizerWidget(QWidget):
             self.hide()
             return
         self.show()
+
+        if any(s.isSliderDown() for s in self.sliders[:self._current_band_count]):
+            return
 
         labels = profile.eq_band_frequencies or ["Bass", "Mid", "Treble"]
         band_count = len(labels)

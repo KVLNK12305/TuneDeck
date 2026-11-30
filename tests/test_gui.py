@@ -113,6 +113,21 @@ def test_equalizer_presets_and_sliders(gui_instance):
 
     assert win.eq_widget.gain_labels[0].text() == "-4"
     assert win.eq_widget.preset_badge.text() == "Custom"
+    assert win.eq_widget.current_bands[0] == -4
+
+    # If hardware EQ write is rejected (e.g. non-experimental mode), bridge must report error
+    # cleanly instead of snapping the slider back to 0.
+    errors = []
+    bridge.signals.error_occurred.connect(errors.append)
+    bridge.controller._simulate = False
+    bridge.set_eq_band(0, -6)
+    t1 = time.time()
+    while time.time() - t1 < 0.3:
+        qapp.processEvents()
+        time.sleep(0.02)
+    bridge.controller._simulate = True
+    assert errors, "Expected controller error to propagate to GUI"
+    assert win.eq_widget.sliders[0].value() == -4
 
 
 def test_tws_earbuds_mode_switch(gui_instance):
