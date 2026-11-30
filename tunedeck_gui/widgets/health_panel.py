@@ -169,7 +169,7 @@ class MetricCard(QFrame):
     def apply_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
         self.setStyleSheet(
-            f"QFrame#metricCard {{ background-color: {pal.surface_alt}; border: 1px solid {pal.border}; border-radius: 12px; }}"
+            f"QFrame#metricCard {{ background-color: {pal.surface_alt}; border: none; border-radius: 14px; }}"
         )
         self.title_lbl.setStyleSheet(
             f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 0.6px; background: transparent;"

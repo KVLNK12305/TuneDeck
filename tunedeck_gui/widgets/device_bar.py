@@ -149,7 +149,7 @@ class DeviceBarWidget(QWidget):
     def apply_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
         self.setStyleSheet(
-            f"DeviceBarWidget {{ background-color: {pal.surface}; border-bottom: 1px solid {pal.border}; }}"
+            f"DeviceBarWidget {{ background-color: {pal.surface}; border: none; }}"
         )
         self.brand_lbl.setStyleSheet(
             f"font-size: 15px; font-weight: 900; color: {pal.accent}; letter-spacing: 1.5px;"

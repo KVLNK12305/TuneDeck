@@ -55,15 +55,15 @@ QScrollArea {{
     background: transparent;
 }}
 
-/* Cards & Containers */
+/* Cards & Containers (tonal surfaces matching Quick Deck) */
 #cardFrame {{
     background-color: {pal.surface};
-    border: 1px solid {pal.border};
-    border-radius: 16px;
+    border: none;
+    border-radius: 20px;
 }}
 
 QFrame#cardFrameHover:hover {{
-    border-color: {pal.accent};
+    background-color: {pal.surface_alt};
 }}
 
 /* Sleek Pill Switcher Tab Bar (zero native base hairline) */
@@ -86,9 +86,9 @@ QTabBar::tab {{
     background: {pal.surface};
     color: {pal.text_secondary};
     padding: 8px 20px;
-    margin: 10px 6px 2px 0px;
-    border-radius: 12px;
-    border: 1px solid {pal.border};
+    margin: 12px 6px 2px 0px;
+    border-radius: 14px;
+    border: none;
     font-size: 12px;
     font-weight: 700;
 }}
@@ -96,7 +96,6 @@ QTabBar::tab {{
 QTabBar::tab:selected {{
     background: {pal.accent};
     color: {pal.accent_text};
-    border-color: {pal.accent};
 }}
 
 QTabBar::tab:hover:!selected {{

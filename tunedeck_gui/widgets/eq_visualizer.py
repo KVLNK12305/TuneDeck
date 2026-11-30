@@ -437,6 +437,7 @@ class EqualizerWidget(QWidget):
         # Custom Lua presets slot (populated dynamically by MainWindow if present)
         self._lua_preset_box = QHBoxLayout()
         self._lua_preset_box.setSpacing(6)
+        self._lua_preset_buttons: list[tuple[str, QPushButton]] = []
         preset_box.addLayout(self._lua_preset_box)
         preset_box.addStretch()
 
@@ -473,14 +474,27 @@ class EqualizerWidget(QWidget):
         while self._lua_preset_box.count():
             item = self._lua_preset_box.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
+        self._lua_preset_buttons.clear()
         for lp in lua_presets:
             btn = QPushButton(lp.name)
-            btn.setObjectName("subtlePill")
+            btn.setObjectName("segmentedItem")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(f"Lua preset · Headroom trim: {lp.headroom_db:.1f} dB")
             btn.clicked.connect(lambda _=False, p=lp: self._apply_custom_curve(p.name, p.bands, on_apply))
             self._lua_preset_box.addWidget(btn)
+            self._lua_preset_buttons.append((lp.name, btn))
+
+    def _highlight_preset_buttons(self, active_factory: Optional[EQPreset] = None, active_lua_name: Optional[str] = None) -> None:
+        for preset, btn in self.preset_buttons.items():
+            btn.setObjectName("segmentedItemSelected" if preset == active_factory else "segmentedItem")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        for name, btn in self._lua_preset_buttons:
+            btn.setObjectName("segmentedItemSelected" if name == active_lua_name else "segmentedItem")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def _apply_custom_curve(self, name: str, bands: list[int], on_apply) -> None:
         trimmed = bands[:self._current_band_count]
@@ -492,6 +506,7 @@ class EqualizerWidget(QWidget):
             self.gain_labels[i].setText(f"{val:+d}" if val != 0 else "0")
         self._update_visualizer_and_trim(trimmed)
         self.preset_badge.setText(name)
+        self._highlight_preset_buttons(active_lua_name=name)
         self._is_updating_ui = False
         on_apply(trimmed)
 
@@ -555,6 +570,7 @@ class EqualizerWidget(QWidget):
         self.gain_labels[idx].setText(f"{value:+d}" if value != 0 else "0")
         self._update_visualizer_and_trim(self.current_bands)
         self.preset_badge.setText("Custom")
+        self._highlight_preset_buttons()
         self.band_adjusted.emit(idx, value)
 
     def _on_preset_click(self, preset: EQPreset):
@@ -568,6 +584,7 @@ class EqualizerWidget(QWidget):
                 self.gain_labels[i].setText(f"{val:+d}" if val != 0 else "0")
         self._update_visualizer_and_trim(bands)
         self.preset_badge.setText(EQ_PRESET_NAMES.get(preset, "Custom"))
+        self._highlight_preset_buttons(active_factory=preset)
         self._is_updating_ui = False
         self.preset_selected.emit(preset)
 
@@ -599,10 +616,5 @@ class EqualizerWidget(QWidget):
 
         self._update_visualizer_and_trim(gains)
         self.preset_badge.setText(state.eq_preset_name)
-
-        for preset, btn in self.preset_buttons.items():
-            btn.setObjectName("segmentedItemSelected" if preset == state.eq_preset else "segmentedItem")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-
+        self._highlight_preset_buttons(active_factory=state.eq_preset)
         self._is_updating_ui = False

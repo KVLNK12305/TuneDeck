@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QFileSystemWatcher, Qt
+from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -333,6 +333,7 @@ class MainWindow(QMainWindow):
 
     def _on_state_updated(self, state):
         self.device_spotlight.update_from_state(state)
+        self.device_spotlight.sync_volume()
         self.battery_gauge.update_from_state(state)
         self.noise_control.update_from_state(state)
         self.eq_widget.update_from_state(state)
@@ -388,6 +389,20 @@ class MainWindow(QMainWindow):
     def _on_save_shortcut(self):
         self.bridge.save_eq_to_config(self.eq_widget.current_bands)
         self.status_bar.showMessage("Equalizer curve saved to config.json", 4000)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowActivate:
+            self.device_spotlight.sync_volume()
+        super().changeEvent(event)
+
+    def closeEvent(self, event):
+        # Prompt Quick Deck daemon to reload updated config/reclaim RFCOMM cleanly
+        try:
+            from ..sidebar_main import get_ipc_socket_path, send_ipc_command
+            send_ipc_command("reload", get_ipc_socket_path())
+        except Exception:
+            pass
+        super().closeEvent(event)
 
     def open_tab(self, tab_name: str) -> None:
         """Select a specific section ('sound', 'eq', or 'health') on launch."""

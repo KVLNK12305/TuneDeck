@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 from jblpc.controller import HeadsetState, experimental_commands_enabled
 from jblpc.lua_engine import LuaConfigSnapshot, LuaEngine, ensure_default_lua_config
-from jblpc.protocol import NoiseMode
+from jblpc.protocol import NoiseMode, get_config_file, load_config, save_config
 from jblpc.system_audio import (
     find_audio_mixer_cmd,
     get_system_volume,
@@ -446,6 +446,9 @@ class SidebarWindow(QMainWindow):
         scheme_path = get_caelestia_scheme_path()
         if scheme_path.exists():
             watch_paths.append(str(scheme_path))
+        cfg_path = get_config_file()
+        if cfg_path.exists():
+            watch_paths.append(str(cfg_path))
         if watch_paths:
             self._watcher.addPaths(watch_paths)
 
@@ -658,10 +661,10 @@ class SidebarWindow(QMainWindow):
             self._tile_noise = DeckPillTile(
                 action_id="__core_noise",
                 label="Noise Mode",
-                subtitle=state.noise_mode_name,
+                subtitle=state.noise_mode_name if state.connected else "Offline",
                 icon=noise_icon,
                 kind="button",
-                checked=(state.noise_mode != NoiseMode.OFF),
+                checked=(state.connected and state.noise_mode != NoiseMode.OFF),
                 expandable=True,
                 customizable=False,
                 pal=self.palette,
@@ -671,9 +674,14 @@ class SidebarWindow(QMainWindow):
             tiles_to_place.append(self._tile_noise)
 
         if self.lua_snapshot.presets:
+            cfg_preset = None
+            try:
+                cfg_preset = load_config().get("eq_preset")
+            except Exception:
+                pass
             active_name = next(
                 (p.name for p in self.lua_snapshot.presets if p.id == self._active_preset_id),
-                state.eq_preset_name or "Custom",
+                cfg_preset or state.eq_preset_name or "Custom",
             )
             self._tile_eq = DeckPillTile(
                 action_id="__core_eq",
@@ -681,7 +689,7 @@ class SidebarWindow(QMainWindow):
                 subtitle=active_name,
                 icon="sliders",
                 kind="button",
-                checked=(self._active_preset_id is not None),
+                checked=(state.connected and self._active_preset_id is not None),
                 expandable=True,
                 customizable=False,
                 pal=self.palette,
@@ -1082,10 +1090,17 @@ QLineEdit:focus {{
         if len(bands) < expected:
             bands = bands + [0] * (expected - len(bands))
         self.bridge.set_all_eq_bands(bands)
+        try:
+            cfg = load_config()
+            cfg["eq_preset"] = preset.name
+            cfg["eq_bands"] = list(bands)
+            save_config(cfg)
+        except Exception:
+            pass
         for pill in self._preset_buttons:
             pill.set_state(pill.preset.id == preset.id, self.palette)
         if self._tile_eq is not None:
-            self._tile_eq.set_meta(subtitle=preset.name, checked=True)
+            self._tile_eq.set_meta(subtitle=preset.name, checked=self.bridge.controller.connected)
         self._show_toast(preset.name, f"Trim {preset.headroom_db:.1f} dB")
         self._run_lua_hook("on_eq_change", {"preset": preset.name, "bands": bands})
 
@@ -1128,10 +1143,12 @@ QLineEdit:focus {{
                 NoiseMode.OFF: "off",
             }.get(state.noise_mode, "anc")
             self._tile_noise.set_meta(
-                subtitle=state.noise_mode_name,
+                subtitle=state.noise_mode_name if state.connected else "Offline",
                 icon=noise_icon,
-                checked=(state.noise_mode != NoiseMode.OFF),
+                checked=(state.connected and state.noise_mode != NoiseMode.OFF),
             )
+        if self._tile_eq is not None:
+            self._tile_eq.set_meta(checked=(state.connected and self._active_preset_id is not None))
 
         if state.connected and not self._was_connected:
             self._was_connected = True
@@ -1160,6 +1177,7 @@ QLineEdit:focus {{
             if self._full_gui_proc.poll() is None:
                 return  # Yield RFCOMM while full desktop app is open
             self._full_gui_proc = None
+            self._last_hotplug_attempt = 0.0  # Reclaim immediately when full app closes
         if self.bridge.controller.connected:
             return
         now = time.monotonic()
