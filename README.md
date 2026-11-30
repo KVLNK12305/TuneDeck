@@ -42,11 +42,11 @@ A terminal, desktop studio, tray deck, and CLI controller for JBL headphones tha
 
 </details>
 
-## What's New in v0.3.0
+## What's New in v0.4.0
 
-- **Quick Tray Deck (`tunedeck-sidebar`)**: Persistent tray icon and compact Quick Settings deck across **Linux (Wayland/X11)** and **Windows 10/11** — live battery badge, ANC mode controls, drag/scroll OS volume slider (`wpctl` / `pactl` / `amixer` / Windows CoreAudio), and mini-curve EQ preset pills, with deep links into Full EQ / Battery Health only when needed.
-- **Customizable & Safe**: Script custom toggles, buttons, sliders, presets, and hooks in `init.lua` inside a sandboxed VM (works with built-in defaults even without Lua installed), or toggle inline edit mode to drag-reorder tiles and swap icons live.
-- **Desktop Integration**: Syncs automatically with Caelestia, `pywal`, Windows accent color, or system palette, plus one-command persistent tray setup across Linux DEs (`scripts/install-launcher.sh`), Hyprland (`scripts/setup-hyprland.sh`), and Windows (`scripts/install-windows.ps1`).
+- **Audio Studio (`tunedeck-gui`)**: Redesigned full desktop window featuring a direct-manipulation 10-band EQ spline canvas (drag curve nodes, scroll for `±1 dB`, double-click to zero), live digital headroom trim badge, OS Output Volume slider, glowing battery ring, and a live **Battery Health & Telemetry Chart**.
+- **Quick Control Deck (`tunedeck-sidebar`)**: Integrated borderless tray deck across **Linux (Wayland/X11)** and **Windows 10/11** with split expandable tiles (`Noise Mode →`, `EQ Curve →`), circular icon sliders (`wpctl` / `pactl` / `amixer` / Windows CoreAudio), inline Icon/Order Customizer, and persistent daemon handoff to/from the Studio app.
+- **Universal Setup & Theme Sync**: Auto-syncs with Caelestia, `pywal`, Windows Accent, or desktop palette — with one-command persistent setup for Linux DEs ([install-launcher.sh](scripts/install-launcher.sh)), Hyprland ([setup-hyprland.sh](scripts/setup-hyprland.sh)), and Windows ([install-windows.ps1](scripts/install-windows.ps1)), plus built-in defaults even without Lua installed.
 
 ## Status
 

@@ -4,6 +4,27 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ---
 
+## [0.4.0] Audio Studio Overhaul, Quick Control Deck & Cross-Platform Support - 2026-11-30
+
+### Added
+- **TuneDeck Audio Studio (`tunedeck_gui/`)**:
+  - Borderless Material-You tonal surfaces, pill navigation tabs, rounded header badge, and live system palette syncing (Caelestia, `pywal`, Windows DWM accent, Qt palette, or JBL Onyx toggle).
+  - Direct-manipulation interactive EQ spline canvas (drag curve nodes, scroll for `±1 dB`, double-click to reset), live headroom trim indicator, Lua custom preset pills, and `DeviceSpotlightWidget` OS output slider.
+  - `BatteryHistoryChart` timeline sparkline graph inside `HealthPanelWidget` visualizing logged and synthetic telemetry.
+- **Borderless Quick Control Deck (`SidebarWindow`)**:
+  - GNOME/Caelestia-inspired Quick Settings deck (`BatteryPillButton`, circular icon track sliders, 2-column split `DeckPillTile` grid with inline Noise Mode and EQ Curves sub-pages, and Hyprland bottom-left anchoring).
+  - Unified live state sync via `config.json` watcher, IPC reload/reclaim handoff with `MainWindow`, cached tray/menu rebuilds, and focus-grace dismissal.
+- **Universal Linux & Windows 10/11 Support**:
+  - Cross-platform OS audio backend (`jblpc/system_audio.py`: PipeWire `wpctl`, PulseAudio `pactl`, ALSA `amixer`, macOS `osascript`, Windows CoreAudio COM), loopback TCP IPC fallback for Windows, native tray toast notifications, and built-in zero-Lua fallback defaults.
+  - One-command installers for Windows (`scripts/install-windows.ps1`), GNOME/KDE/XFCE/SteamOS (`scripts/install-launcher.sh` with XDG autostart), and Hyprland (`scripts/setup-hyprland.sh`).
+  - Added UI preview screenshots (`assets/screenshots/`) to `README.md`.
+
+### Fixed
+- Equalizer GUI no longer silently snaps sliders back when hardware writes are blocked/gated; propagates controller errors clearly and preserves visual curve previews + `Save Curve`.
+- Hardware `set_eq_preset` now populates `state.eq_bands` consistently across hardware and simulation modes.
+
+---
+
 ## [0.3.0] Lua Tray Sidebar, D-Bus Discovery & Hyprland Integration - 2026-11-27
 
 ### Added
