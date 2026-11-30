@@ -171,6 +171,8 @@ class SidebarWindow(QMainWindow):
         self._tray_accent_override: Optional[str] = None
         self._action_states: dict[str, bool] = {}
         self._last_hotplug_attempt: float = 0.0
+        self._shown_ts: float = 0.0
+        self._pointer_inside: bool = False
 
         self._action_widgets: list[QWidget] = []
         self._preset_buttons: list[PresetCurvePill] = []
@@ -198,6 +200,11 @@ class SidebarWindow(QMainWindow):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
+
+        self._blur_timer = QTimer(self)
+        self._blur_timer.setSingleShot(True)
+        self._blur_timer.setInterval(220)
+        self._blur_timer.timeout.connect(self._check_blur_hide)
 
         self._hotplug_timer = QTimer(self)
         self._hotplug_timer.timeout.connect(self._on_hotplug_tick)
@@ -1160,7 +1167,7 @@ QLineEdit:focus {{
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
-        for timer_attr in ("_hotplug_timer", "_toast_timer", "_reload_debounce"):
+        for timer_attr in ("_hotplug_timer", "_toast_timer", "_reload_debounce", "_blur_timer"):
             t = getattr(self, timer_attr, None)
             if t is not None:
                 t.stop()
@@ -1168,20 +1175,51 @@ QLineEdit:focus {{
             self.tray_icon.hide()
         super().closeEvent(event)
 
-    def changeEvent(self, event) -> None:
-        if (
-            event.type() == QEvent.Type.ActivationChange
-            and not self.isActiveWindow()
-            and self.daemon_mode
-            and self.lua_snapshot.sidebar.auto_hide_on_blur
-            and not self._customize_mode
-            and self._stack.currentIndex() != self.PAGE_CUSTOMIZE
-            and self.isVisible()
-        ):
+    def enterEvent(self, event) -> None:
+        self._pointer_inside = True
+        if hasattr(self, "_blur_timer"):
+            self._blur_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._pointer_inside = False
+        super().leaveEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self._pointer_inside = False
+        if hasattr(self, "_blur_timer"):
+            self._blur_timer.stop()
+        super().hideEvent(event)
+
+    def _should_stay_open(self) -> bool:
+        if not self.isVisible() or not self.daemon_mode:
+            return True
+        if not self.lua_snapshot.sidebar.auto_hide_on_blur:
+            return True
+        if self._customize_mode or self._stack.currentIndex() == self.PAGE_CUSTOMIZE:
+            return True
+        if self._pointer_inside or self.isActiveWindow():
+            return True
+        # Grace window so moving the cursor from tray icon to deck never prematurely closes it
+        if (time.monotonic() - self._shown_ts) < 1.5:
+            return True
+        return False
+
+    def _check_blur_hide(self) -> None:
+        if not self._should_stay_open():
             self.hide()
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.ActivationChange:
+            if self.isActiveWindow():
+                if hasattr(self, "_blur_timer"):
+                    self._blur_timer.stop()
+            elif not self._should_stay_open():
+                self._blur_timer.start()
         super().changeEvent(event)
 
     def show_sidebar(self) -> None:
+        self._shown_ts = time.monotonic()
         self._stack.setCurrentIndex(self.PAGE_MAIN)
         self._sync_pipewire_volume()
         self._fit_deck_geometry()

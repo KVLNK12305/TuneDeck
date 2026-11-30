@@ -32,12 +32,13 @@ What this does:
 ### For Caelestia Lua Config (`~/.config/caelestia/hypr-user.lua`)
 
 ```lua
+local tunedeck_bin = os.getenv("HOME") .. "/.local/bin/tunedeck-sidebar"
 hl.on("hyprland.start", function()
-    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f tunedeck-sidebar --daemon")
+    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f " .. tunedeck_bin .. " --daemon")
 end)
-hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))
+hl.bind("SUPER + J", hl.dsp.exec_cmd(tunedeck_bin .. " --toggle"))
 hl.window_rule({
-    match       = { title = "^TuneDeck Sidebar$" },
+    match       = { class = "io.github.tunedeck.tunedeck-sidebar" },
     float       = true,
     pin         = true,
     border_size = 0,
@@ -51,11 +52,13 @@ hl.window_rule({
 ### For Standard `hyprland.conf`
 
 ```ini
-exec-once = tunedeck-sidebar --daemon
-bind = SUPER, J, exec, tunedeck-sidebar --toggle
-windowrulev2 = float, title:^(TuneDeck Sidebar)$
-windowrulev2 = pin, title:^(TuneDeck Sidebar)$
-windowrulev2 = animation slide right, title:^(TuneDeck Sidebar)$
+exec-once = systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user start tunedeck-sidebar.service
+bind = SUPER, J, exec, $HOME/.local/bin/tunedeck-sidebar --toggle
+windowrulev2 = float, class:^(io\.github\.tunedeck\.tunedeck-sidebar)$
+windowrulev2 = pin, class:^(io\.github\.tunedeck\.tunedeck-sidebar)$
+windowrulev2 = noborder, class:^(io\.github\.tunedeck\.tunedeck-sidebar)$
+windowrulev2 = move 72 100%-w-14, class:^(io\.github\.tunedeck\.tunedeck-sidebar)$
+windowrulev2 = animation popin 85%, class:^(io\.github\.tunedeck\.tunedeck-sidebar)$
 ```
 
 ---

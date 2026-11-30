@@ -94,12 +94,13 @@ fi
 read -r -d '' LUA_SNIPPET <<'EOF' || true
 
 -- ── TuneDeck JBL Sidebar (auto-added by setup-hyprland.sh) ──────────────
+local tunedeck_bin = os.getenv("HOME") .. "/.local/bin/tunedeck-sidebar"
 hl.on("hyprland.start", function()
-    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f tunedeck-sidebar --daemon")
+    hl.dsp.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user restart tunedeck-sidebar.service || setsid -f " .. tunedeck_bin .. " --daemon")
 end)
-hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))
+hl.bind("SUPER + J", hl.dsp.exec_cmd(tunedeck_bin .. " --toggle"))
 hl.window_rule({
-    match       = { title = "^TuneDeck Sidebar$" },
+    match       = { class = "io.github.tunedeck.tunedeck-sidebar" },
     float       = true,
     pin         = true,
     border_size = 0,
@@ -133,10 +134,12 @@ if [[ -f "${CAELESTIA_HYPR_LUA}" ]]; then
 elif [[ -f "${HYPR_CONF}" ]]; then
     echo "• Standard hyprland.conf detected. Add these lines to ${HYPR_CONF}:"
     echo "  exec-once = systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR && systemctl --user start tunedeck-sidebar.service"
-    echo "  bind = SUPER, J, exec, tunedeck-sidebar --toggle"
-    echo "  windowrulev2 = float, title:^(TuneDeck Sidebar)$"
-    echo "  windowrulev2 = pin, title:^(TuneDeck Sidebar)$"
-    echo "  windowrulev2 = animation popin, title:^(TuneDeck Sidebar)$"
+    echo "  bind = SUPER, J, exec, \$HOME/.local/bin/tunedeck-sidebar --toggle"
+    echo "  windowrulev2 = float, class:^(io\\.github\\.tunedeck\\.tunedeck-sidebar)$"
+    echo "  windowrulev2 = pin, class:^(io\\.github\\.tunedeck\\.tunedeck-sidebar)$"
+    echo "  windowrulev2 = noborder, class:^(io\\.github\\.tunedeck\\.tunedeck-sidebar)$"
+    echo "  windowrulev2 = move 72 100%-w-14, class:^(io\\.github\\.tunedeck\\.tunedeck-sidebar)$"
+    echo "  windowrulev2 = animation popin 85%, class:^(io\\.github\\.tunedeck\\.tunedeck-sidebar)$"
 fi
 
 echo ""
