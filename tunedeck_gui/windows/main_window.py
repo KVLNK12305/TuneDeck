@@ -95,7 +95,7 @@ class MainWindow(QMainWindow):
         self.palette = resolve_sidebar_palette(caelestia_sync=True)
 
         self.setWindowTitle("TuneDeck — JBL Audio Studio")
-        self.resize(1020, 840)
+        self.resize(1040, 920)
         self.setMinimumSize(880, 640)
 
         icon = create_app_icon()

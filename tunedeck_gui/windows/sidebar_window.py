@@ -568,7 +568,9 @@ class SidebarWindow(QMainWindow):
         while layout.count():
             item = layout.takeAt(0)
             if item.widget():
-                item.widget().deleteLater()
+                w = item.widget()
+                w.hide()
+                w.deleteLater()
             elif item.layout():
                 self._clear_layout(item.layout())
 
@@ -642,7 +644,7 @@ class SidebarWindow(QMainWindow):
             )
             self._tile_eq = DeckPillTile(
                 action_id="__core_eq",
-                label="Sound Profile",
+                label="EQ Curve",
                 subtitle=active_name,
                 icon="sliders",
                 kind="button",

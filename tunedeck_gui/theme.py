@@ -201,6 +201,29 @@ QPushButton#segmentedItemDisabled {{
     color: {pal.text_muted};
 }}
 
+/* Noise Control Icon Chips */
+#modeChip {{
+    background-color: {pal.surface_alt};
+    border: none;
+    border-radius: 14px;
+}}
+
+#modeChip:hover {{
+    background-color: {pal.hover};
+}}
+
+#modeChipActive {{
+    background-color: {pal.accent};
+    border: none;
+    border-radius: 14px;
+}}
+
+#modeChipDisabled {{
+    background-color: {pal.surface};
+    border: 1px solid {pal.border};
+    border-radius: 14px;
+}}
+
 /* Check Box */
 QCheckBox {{
     spacing: 8px;

@@ -337,7 +337,7 @@ class DeckPillTile(QFrame):
         self._drag_start_pos: Optional[QPointF] = None
 
         self.setFixedHeight(52)
-        self.setMinimumWidth(140)
+        self.setMinimumWidth(152)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
