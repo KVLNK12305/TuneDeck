@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -165,6 +166,9 @@ class SidebarWindow(QMainWindow):
         self._shown_ts: float = 0.0
         self._pointer_inside: bool = False
         self._full_gui_proc: Optional[subprocess.Popen] = None
+        self._last_tray_sig: Optional[tuple] = None
+        self._last_menu_sig: Optional[tuple] = None
+        self._tray_status_act: Optional[QAction] = None
 
         self._action_widgets: list[QWidget] = []
         self._preset_buttons: list[PresetCurvePill] = []
@@ -395,6 +399,10 @@ class SidebarWindow(QMainWindow):
         self._icon_sheet.saved.connect(self._on_icon_customized)
         self._icon_sheet.cancelled.connect(lambda: self._switch_page(self.PAGE_MAIN))
         self._stack.addWidget(self._icon_sheet)
+        for i in range(1, self._stack.count()):
+            w = self._stack.widget(i)
+            if w is not None:
+                w.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
         self._update_safety_banner()
 
@@ -420,6 +428,12 @@ class SidebarWindow(QMainWindow):
 
     def _switch_page(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
+        for i in range(self._stack.count()):
+            w = self._stack.widget(i)
+            if w is not None:
+                vpol = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
+                w.setSizePolicy(QSizePolicy.Policy.Preferred, vpol)
+                w.updateGeometry()
         self._fit_deck_geometry()
 
     # ── Watchers ─────────────────────────────────────────────────────────────
@@ -463,6 +477,11 @@ class SidebarWindow(QMainWindow):
         if not self.tray_icon:
             return
         accent = self._tray_accent_override or self.palette.accent
+        sig = (state.battery_level, state.connected, state.noise_mode, accent, state.device_name)
+        if sig == self._last_tray_sig:
+            return
+        self._last_tray_sig = sig
+
         icon = create_dynamic_tray_icon(
             battery=state.battery_level,
             connected=state.connected,
@@ -478,12 +497,9 @@ class SidebarWindow(QMainWindow):
         )
         self.tray_icon.setToolTip(tip)
 
-    def _rebuild_tray_menu(self) -> None:
+    def _rebuild_tray_menu(self, force: bool = False) -> None:
         if not self.tray_icon:
             return
-        menu = QMenu()
-        menu.setStyleSheet(build_sidebar_stylesheet(self.palette))
-
         state = self.bridge.controller.state
         batt_str = f"{state.battery_level}%" if state.battery_level >= 0 else "--%"
         status_txt = (
@@ -491,8 +507,25 @@ class SidebarWindow(QMainWindow):
             if state.connected
             else f"{state.device_name} (Offline)"
         )
+
+        struct_sig = (
+            self.palette.accent,
+            self.palette.background,
+            tuple((a.id, a.label, a.icon, a.hidden, self._action_states.get(a.id, bool(a.default))) for a in self.lua_snapshot.actions),
+            tuple((p.id, p.name) for p in self.lua_snapshot.presets),
+        )
+        if not force and struct_sig == self._last_menu_sig and self._tray_status_act is not None:
+            if self._tray_status_act.text() != status_txt:
+                self._tray_status_act.setText(status_txt)
+            return
+        self._last_menu_sig = struct_sig
+
+        menu = QMenu()
+        menu.setStyleSheet(build_sidebar_stylesheet(self.palette))
+
         hdr_act = QAction(get_qicon("headphones", 18, self.palette.accent), status_txt, menu)
         hdr_act.setEnabled(False)
+        self._tray_status_act = hdr_act
         menu.addAction(hdr_act)
 
         open_sb = QAction(get_qicon("sparkles", 18, self.palette.accent), "Toggle Quick Deck", menu)
@@ -916,22 +949,21 @@ QLineEdit:focus {{
 
         screen = QGuiApplication.primaryScreen()
         if screen is None:
-            self.resize(w, h)
+            self.setFixedSize(w, h)
             return
         geo = screen.availableGeometry()
         h = min(h, max(240, geo.height() - 28))
 
-        # Smart platform positioning:
-        # - Hyprland/Caelestia keeps left bar offset (margin_left=72)
-        # - Windows defaults tray chevron to bottom-right unless user set bottom-right explicitly
-        # - Other Linux desktops without Caelestia bar use clean standard margin (14px)
+        self.setFixedSize(w, h)
+        # Wayland compositors ignore client move() and use compositor rules; keep desktop X11/Windows anchored cleanly
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and not sys.platform.startswith("win"):
+            return
+
         anchor = sb.anchor
-        has_caelestia = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and get_caelestia_scheme_path().exists())
+        has_caelestia = bool(get_caelestia_scheme_path().exists())
         margin_left = sb.margin_left if (has_caelestia or sb.margin_left != 72) else sb.margin
         if anchor == "auto":
-            anchor = "bottom-right" if sys.platform.startswith("win") else (
-                "bottom-left" if has_caelestia else "bottom-right"
-            )
+            anchor = "bottom-right"
 
         if anchor == "bottom-left":
             x = geo.x() + margin_left
@@ -946,7 +978,7 @@ QLineEdit:focus {{
             x = geo.x() + margin_left
             y = geo.y() + sb.margin
 
-        self.setGeometry(x, y, w, h)
+        self.move(x, y)
 
     # ── Signals & Handlers ───────────────────────────────────────────────────
 
@@ -1228,9 +1260,8 @@ QLineEdit:focus {{
 
     def show_sidebar(self) -> None:
         self._shown_ts = time.monotonic()
-        self._stack.setCurrentIndex(self.PAGE_MAIN)
+        self._switch_page(self.PAGE_MAIN)
         self._sync_pipewire_volume()
-        self._fit_deck_geometry()
         self.show()
         self.raise_()
         self.activateWindow()
