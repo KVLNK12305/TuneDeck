@@ -1,12 +1,15 @@
 """
-Entrypoint and Unix Socket IPC for TuneDeck Hyprland/Wayland Sidebar.
+Cross-Platform Entrypoint and Local IPC for TuneDeck Quick Settings Deck.
+
+Supports Linux (Hyprland, GNOME, KDE, Sway, XFCE, X11/Wayland), Windows 10/11, and macOS:
+- Uses Unix Domain Sockets on POSIX and 127.0.0.1 loopback portfile on Windows.
 
 Usage:
-    tunedeck-sidebar              # Show sidebar immediately
-    tunedeck-sidebar --daemon     # Run in background, auto-show when JBL connects
-    tunedeck-sidebar --toggle     # Toggle visibility of running sidebar (for Hyprland keybind)
-    tunedeck-sidebar --reload-lua # Reload ~/.config/tunedeck/init.lua in running sidebar
-    tunedeck-sidebar --sim        # Test sidebar without physical hardware
+    tunedeck-sidebar              # Show Quick Deck immediately
+    tunedeck-sidebar --daemon     # Sit quietly in tray, reconnect on Bluetooth attach
+    tunedeck-sidebar --toggle     # Toggle visibility of running deck (for hotkeys)
+    tunedeck-sidebar --reload-lua # Reload init.lua and palette in running deck
+    tunedeck-sidebar --sim        # Test deck without physical hardware
 """
 
 from __future__ import annotations
@@ -27,25 +30,35 @@ from .app import create_application
 from .bridge import GuiControllerBridge
 from .windows.sidebar_window import SidebarWindow
 
+_USE_UNIX_IPC = hasattr(socket, "AF_UNIX") and not sys.platform.startswith("win")
+
 
 def get_ipc_socket_path() -> Path:
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(xdg) if xdg else Path(tempfile.gettempdir())
-    return base / "tunedeck-sidebar.sock"
+    ext = "sock" if _USE_UNIX_IPC else "port"
+    return base / f"tunedeck-sidebar.{ext}"
 
 
 def send_ipc_command(command: str, sock_path: Optional[Path] = None) -> bool:
-    """Send a control command ('toggle', 'show', 'hide', 'reload') to a running sidebar."""
+    """Send a control command ('toggle', 'show', 'hide', 'reload') to a running deck."""
     path = sock_path or get_ipc_socket_path()
     if not path.exists():
         return False
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        if _USE_UNIX_IPC and path.suffix != ".port":
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(1.0)
+                client.connect(str(path))
+                client.sendall(command.encode("utf-8"))
+            return True
+        port = int(path.read_text(encoding="utf-8").strip())
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
             client.settimeout(1.0)
-            client.connect(str(path))
+            client.connect(("127.0.0.1", port))
             client.sendall(command.encode("utf-8"))
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -61,6 +74,7 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
             pass
 
     ipc_bridge = _IpcBridge(window)
+
     def _dispatch(cmd: str):
         c = cmd.strip().lower()
         if c == "toggle":
@@ -75,8 +89,14 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
     ipc_bridge.command_received.connect(_dispatch)
 
     try:
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        srv.bind(str(sock_path))
+        if _USE_UNIX_IPC and sock_path.suffix != ".port":
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(sock_path))
+        else:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            sock_path.write_text(str(port), encoding="utf-8")
         srv.listen(4)
         srv.settimeout(0.5)
     except OSError:
@@ -106,16 +126,16 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="tunedeck-sidebar",
-        description="TuneDeck Lua-Customizable Desktop Sidebar for Hyprland / Wayland",
+        description="TuneDeck Lua-Customizable Quick Control Deck (Linux / Windows / macOS)",
     )
     parser.add_argument("--sim", action="store_true", default=False, help="Run in simulation mode")
     parser.add_argument("--model", type=str, default=None, help="Override JBL model profile")
     parser.add_argument("--address", "-b", type=str, default=None, help="Bluetooth MAC address")
-    parser.add_argument("--daemon", action="store_true", default=False, help="Start hidden and auto-show on connect")
-    parser.add_argument("--toggle", action="store_true", default=False, help="Toggle running sidebar visibility")
-    parser.add_argument("--show", action="store_true", default=False, help="Show running sidebar")
-    parser.add_argument("--hide", action="store_true", default=False, help="Hide running sidebar")
-    parser.add_argument("--reload-lua", action="store_true", default=False, help="Reload init.lua in running sidebar")
+    parser.add_argument("--daemon", action="store_true", default=False, help="Run persistently in system tray")
+    parser.add_argument("--toggle", action="store_true", default=False, help="Toggle running deck visibility")
+    parser.add_argument("--show", action="store_true", default=False, help="Show running deck")
+    parser.add_argument("--hide", action="store_true", default=False, help="Hide running deck")
+    parser.add_argument("--reload-lua", action="store_true", default=False, help="Reload init.lua in running deck")
     return parser.parse_args(argv)
 
 
@@ -123,7 +143,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     sock_path = get_ipc_socket_path()
 
-    # Fast IPC commands for Hyprland keybinds
     for flag, cmd in (
         (args.toggle, "toggle"),
         (args.show, "show"),
@@ -134,15 +153,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             if send_ipc_command(cmd, sock_path):
                 return 0
             if cmd != "toggle":
-                print("TuneDeck sidebar is not running. Start it with: tunedeck-sidebar --daemon", file=sys.stderr)
+                print("TuneDeck deck is not running. Start it with: tunedeck-sidebar --daemon", file=sys.stderr)
                 return 1
-            # --toggle when not running starts it visibly!
             break
 
-    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
+    if not sys.platform.startswith(("win", "darwin")) and os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
         os.environ["QT_QPA_PLATFORM"] = "wayland"
 
-    # Survive terminal closure (SIGHUP) when launched in background or from interactive shells
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 

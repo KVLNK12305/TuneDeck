@@ -41,6 +41,13 @@ from PySide6.QtWidgets import (
 from jblpc.controller import HeadsetState, experimental_commands_enabled
 from jblpc.lua_engine import LuaConfigSnapshot, LuaEngine, ensure_default_lua_config
 from jblpc.protocol import NoiseMode
+from jblpc.system_audio import (
+    find_audio_mixer_cmd,
+    get_system_volume,
+    open_path_with_default_app,
+    set_system_volume as os_set_system_volume,
+    toggle_system_mute,
+)
 
 from ..bridge import GuiControllerBridge
 from ..caelestia_theme import (
@@ -116,24 +123,8 @@ def create_dynamic_tray_icon(
 
 
 def _read_pipewire_volume() -> tuple[Optional[int], bool]:
-    """Return (volume_pct, muted) from wpctl, or (None, False) if unavailable."""
-    if not shutil.which("wpctl"):
-        return None, False
-    try:
-        res = subprocess.run(
-            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-        )
-        out = res.stdout or ""
-        muted = "[MUTED]" in out.upper()
-        m = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", out)
-        if m:
-            return max(0, min(100, int(round(float(m.group(1)) * 100)))), muted
-    except Exception:
-        pass
-    return None, False
+    """Cross-platform alias returning (volume_pct, muted) from the OS audio backend."""
+    return get_system_volume()
 
 
 class SidebarWindow(QMainWindow):
@@ -309,10 +300,11 @@ class SidebarWindow(QMainWindow):
         cb_lbl.setStyleSheet("font-size: 10px; font-weight: 600;")
         cb_lay.addWidget(cb_lbl, stretch=1)
 
-        if shutil.which("pwvucontrol"):
+        mixer_cmd = find_audio_mixer_cmd()
+        if mixer_cmd:
             btn_mixer = QPushButton("Mixer")
             btn_mixer.setFixedHeight(22)
-            btn_mixer.clicked.connect(lambda: subprocess.Popen(["pwvucontrol"], start_new_session=True))
+            btn_mixer.clicked.connect(lambda: subprocess.Popen(mixer_cmd, start_new_session=True))
             cb_lay.addWidget(btn_mixer)
 
         btn_log = QPushButton("Log")
@@ -927,17 +919,29 @@ QLineEdit:focus {{
         geo = screen.availableGeometry()
         h = min(h, max(240, geo.height() - 28))
 
-        if sb.anchor == "bottom-left":
-            x = geo.x() + sb.margin_left
+        # Smart platform positioning:
+        # - Hyprland/Caelestia keeps left bar offset (margin_left=72)
+        # - Windows defaults tray chevron to bottom-right unless user set bottom-right explicitly
+        # - Other Linux desktops without Caelestia bar use clean standard margin (14px)
+        anchor = sb.anchor
+        has_caelestia = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and get_caelestia_scheme_path().exists())
+        margin_left = sb.margin_left if (has_caelestia or sb.margin_left != 72) else sb.margin
+        if anchor == "auto":
+            anchor = "bottom-right" if sys.platform.startswith("win") else (
+                "bottom-left" if has_caelestia else "bottom-right"
+            )
+
+        if anchor == "bottom-left":
+            x = geo.x() + margin_left
             y = geo.y() + geo.height() - h - sb.margin_bottom
-        elif sb.anchor == "bottom-right":
+        elif anchor == "bottom-right":
             x = geo.x() + geo.width() - w - sb.margin
             y = geo.y() + geo.height() - h - sb.margin_bottom
-        elif sb.anchor == "right":
+        elif anchor == "right":
             x = geo.x() + geo.width() - w - sb.margin
             y = geo.y() + sb.margin
         else:
-            x = geo.x() + sb.margin_left
+            x = geo.x() + margin_left
             y = geo.y() + sb.margin
 
         self.setGeometry(x, y, w, h)
@@ -1018,6 +1022,13 @@ QLineEdit:focus {{
             raw = cmd.split(":", 1)[1]
             title, _, body = raw.partition("|")
             self._show_toast(title, body)
+        elif cmd.startswith("tray_notify:"):
+            raw = cmd.split(":", 1)[1]
+            title, _, body = raw.partition("|")
+            if self.tray_icon:
+                self.tray_icon.showMessage(
+                    title or "TuneDeck", body, QSystemTrayIcon.MessageIcon.Information, 3500
+                )
         elif cmd.startswith("tray_accent:"):
             hex_col = cmd.split(":", 1)[1].strip()
             self._tray_accent_override = hex_col if hex_col else None
@@ -1049,24 +1060,13 @@ QLineEdit:focus {{
         self._run_lua_hook("on_noise_mode", {"mode": mode.name.lower()})
 
     def _on_volume_changed(self, value: int) -> None:
-        if shutil.which("wpctl"):
-            try:
-                subprocess.run(
-                    ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value}%"],
-                    timeout=1,
-                )
-            except Exception:
-                pass
+        os_set_system_volume(value)
 
     def _on_volume_committed(self, value: int) -> None:
         self._run_lua_hook("on_volume_change", {"volume": value})
 
     def _on_toggle_mute(self) -> None:
-        if shutil.which("wpctl"):
-            try:
-                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], timeout=1)
-            except Exception:
-                pass
+        toggle_system_mute()
         self._sync_pipewire_volume()
 
     def _sync_pipewire_volume(self) -> None:
@@ -1145,9 +1145,7 @@ QLineEdit:focus {{
             pass
 
     def _open_lua_config(self) -> None:
-        path = str(self.lua.script_path)
-        if shutil.which("xdg-open"):
-            subprocess.Popen(["xdg-open", path], start_new_session=True)
+        open_path_with_default_app(self.lua.script_path)
 
     def _open_full_gui(self, tab: str = "sound") -> None:
         # Release single RFCOMM socket cleanly so the full desktop app can connect

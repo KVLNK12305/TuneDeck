@@ -157,3 +157,65 @@ def test_sidebar_window_fancy_controls_and_customization(qapp, isolated_env, tmp
 
     win.close()
     bridge.shutdown()
+
+
+def test_pywal_theme_and_cross_platform_port_ipc(qapp, isolated_env, tmp_path, monkeypatch):
+    """Pywal colors.json resolves cleanly and loopback .port IPC works on non-AF_UNIX hosts."""
+    cache_home = tmp_path / "cache"
+    wal_dir = cache_home / "wal"
+    wal_dir.mkdir(parents=True)
+    (wal_dir / "colors.json").write_text(
+        json.dumps(
+            {
+                "special": {"background": "#101218", "foreground": "#eceff4"},
+                "colors": {"color1": "#bf616a", "color4": "#88c0d0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "empty_state"))
+    pal = resolve_sidebar_palette(caelestia_sync=True)
+    assert pal.source == "pywal"
+    assert pal.accent == "#88c0d0"
+    assert pal.accent_text == "#131317"
+
+    # Exercise Windows-style TCP loopback IPC server & client
+    import tunedeck_gui.sidebar_main as sm
+    lua_path = tmp_path / "init.lua"
+    ensure_default_lua_config(lua_path)
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
+    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=lua_path), daemon_mode=True)
+    port_file = tmp_path / "deck.port"
+    srv = sm._start_ipc_server(win, port_file)
+    assert srv is not None and port_file.exists()
+    assert sm.send_ipc_command("toggle", port_file) is True
+    win._ipc_stop.set()
+    srv.close()
+    win.close()
+    bridge.shutdown()
+
+
+def test_cross_platform_system_audio_backends(monkeypatch):
+    """System audio helper supports wpctl, pactl (PulseAudio/Ubuntu/Fedora), and amixer gracefully."""
+    import jblpc.system_audio as sa
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(sa.sys, "platform", "linux")
+    monkeypatch.setattr(sa.shutil, "which", lambda name: "/usr/bin/pactl" if name == "pactl" else None)
+
+    calls = []
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        if "get-sink-volume" in cmd:
+            return SimpleNamespace(returncode=0, stdout="Volume: front-left: 49152 /  75% / -7.50 dB")
+        if "get-sink-mute" in cmd:
+            return SimpleNamespace(returncode=0, stdout="Mute: yes")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(sa.subprocess, "run", fake_run)
+    vol, muted = sa.get_system_volume()
+    assert vol == 75
+    assert muted is True
+    assert sa.set_system_volume(55) is True
+    assert ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "55%"] in calls

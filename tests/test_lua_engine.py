@@ -232,3 +232,24 @@ def test_lua_ui_customization_and_sandboxed_require(isolated_env, tmp_path, lua_
     assert [a.id for a in snap2.actions] == ["a2", "a1"]
     assert snap2.actions[0].icon == "flame"
     assert snap2.actions[0].label == "Sub"
+
+
+def test_builtin_fallback_works_without_lua_binary(isolated_env, tmp_path):
+    """When LuaJIT/Lua isn't installed (e.g. fresh Windows/Ubuntu), Quick Deck still runs built-in controls."""
+    engine = LuaEngine(script_path=tmp_path / "init.lua", lua_binary="")
+    engine.lua_binary = None
+    snap = engine.reload()
+
+    assert snap.ok is True
+    assert len(snap.presets) == 3
+    assert [a.id for a in snap.actions] == ["focus_anc", "quick_chat", "safe_cap"]
+
+    ctrl = HeadsetController(simulate=True, model_id="tune_770nc")
+    ctrl.connect()
+    actions, err = engine.trigger_hook("on_action", {"action_id": "focus_anc", "value": True, "device": {"has_anc": True}})
+    assert err is None
+    ui_events = []
+    executed = engine.apply_actions(actions, ctrl, ui_callback=ui_events.append)
+    assert "set_noise_mode:anc" in executed
+    assert "set_badge:FOCUS" in executed
+    assert "toast" in executed

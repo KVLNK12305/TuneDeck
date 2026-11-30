@@ -1,14 +1,19 @@
 """
-Dynamic Caelestia & Lua Theme Resolver for TuneDeck Sidebar.
+Dynamic Multi-Desktop & Lua Theme Resolver for TuneDeck Deck.
 
-Reads ~/.local/state/caelestia/scheme.json (Material You / Catppuccin palette)
-and merges any user overrides from ~/.config/tunedeck/init.lua.
+Syncs colors from whichever active environment is present:
+1. Caelestia scheme (~/.local/state/caelestia/scheme.json)
+2. pywal / wallust cache (~/.cache/wal/colors.json)
+3. Windows 10/11 system accent & light/dark theme (via winreg)
+4. Qt desktop palette highlight (KDE Plasma, GNOME, etc.) when dark
+5. User Lua overrides (~/.config/tunedeck/init.lua `theme = {...}`)
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -40,11 +45,74 @@ def _norm_hex(val: Optional[str], fallback: str) -> str:
     return fallback
 
 
+def _contrast_text_for(bg_hex: str) -> str:
+    """Pick crisp dark or white text based on relative luminance of bg_hex."""
+    try:
+        r = int(bg_hex[1:3], 16) / 255.0
+        g = int(bg_hex[3:5], 16) / 255.0
+        b = int(bg_hex[5:7], 16) / 255.0
+        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return "#131317" if lum > 0.55 else "#FFFFFF"
+    except Exception:
+        return "#FFFFFF"
+
+
 def get_caelestia_scheme_path() -> Path:
     """Return path to Caelestia's live color scheme JSON."""
     xdg_state = os.environ.get("XDG_STATE_HOME")
     base = Path(xdg_state) if xdg_state else (Path.home() / ".local" / "state")
     return base / "caelestia" / "scheme.json"
+
+
+def _get_wal_colors_path() -> Path:
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg_cache) if xdg_cache else (Path.home() / ".cache")
+    return base / "wal" / "colors.json"
+
+
+def _try_windows_theme(pal: "SidebarPalette") -> bool:
+    """Read Windows 10/11 accent color and dark/light preference from winreg."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM") as k:
+            val, _ = winreg.QueryValueEx(k, "ColorizationColor")
+            # Stored as 0xAARRGGBB
+            r = (val >> 16) & 0xFF
+            g = (val >> 8) & 0xFF
+            b = val & 0xFF
+            pal.accent = f"#{r:02x}{g:02x}{b:02x}"
+            pal.accent_text = _contrast_text_for(pal.accent)
+        pal.source = "windows-accent"
+        pal.scheme_name = "Windows"
+        return True
+    except Exception:
+        return False
+
+
+def _try_qt_palette_accent(pal: "SidebarPalette") -> bool:
+    """On KDE Plasma / GNOME / macOS, inherit the desktop accent when non-generic."""
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QPalette
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            return False
+        hl = app.palette().color(QPalette.ColorRole.Highlight)
+        if not hl.isValid():
+            return False
+        hex_hl = hl.name().lower()
+        # Skip if Qt just has TuneDeck's own fallback JBL orange or default Motif blue
+        if hex_hl in (COLOR_JBL_ORANGE.lower(), "#308cc6", "#0078d7"):
+            return False
+        pal.accent = hex_hl
+        pal.accent_text = _contrast_text_for(hex_hl)
+        pal.source = "desktop-palette"
+        pal.scheme_name = "System"
+        return True
+    except Exception:
+        return False
 
 
 @dataclass
@@ -72,7 +140,7 @@ def resolve_sidebar_palette(
     lua_overrides: Optional[dict[str, str]] = None,
     scheme_path: Optional[Path] = None,
 ) -> SidebarPalette:
-    """Resolve active palette from Caelestia scheme.json + Lua overrides."""
+    """Resolve active palette from Caelestia / pywal / Windows / Qt desktop + Lua overrides."""
     pal = SidebarPalette()
 
     if caelestia_sync:
@@ -101,6 +169,24 @@ def resolve_sidebar_palette(
                     pal.error = _norm_hex(cols.get("error") or cols.get("red"), pal.error)
             except (OSError, json.JSONDecodeError):
                 pass
+        elif scheme_path is None:
+            wal_path = _get_wal_colors_path()
+            if wal_path.exists():
+                try:
+                    wal = json.loads(wal_path.read_text(encoding="utf-8"))
+                    special = wal.get("special") or {}
+                    colors = wal.get("colors") or {}
+                    if isinstance(colors, dict) and colors:
+                        pal.source = "pywal"
+                        pal.scheme_name = "pywal"
+                        pal.background = _norm_hex(special.get("background"), pal.background)
+                        pal.accent = _norm_hex(colors.get("color4") or colors.get("color1"), pal.accent)
+                        pal.accent_text = _contrast_text_for(pal.accent)
+                        pal.text_primary = _norm_hex(special.get("foreground"), pal.text_primary)
+                except (OSError, json.JSONDecodeError):
+                    pass
+            elif not _try_windows_theme(pal):
+                _try_qt_palette_accent(pal)
 
     if lua_overrides:
         for attr in (
@@ -121,7 +207,7 @@ def resolve_sidebar_palette(
         ):
             if attr in lua_overrides:
                 setattr(pal, attr, _norm_hex(lua_overrides[attr], getattr(pal, attr)))
-        pal.source = f"{pal.source}+lua" if pal.source == "caelestia" else "lua"
+        pal.source = f"{pal.source}+lua" if pal.source != "tunedeck-default" else "lua"
 
     return pal
 

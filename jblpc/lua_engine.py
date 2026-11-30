@@ -12,13 +12,17 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from platformdirs import user_state_dir
+
 from .dsp import calculate_preamp_headroom
 from .protocol import EQPreset, NoiseMode, get_config_dir
+from .system_audio import set_system_volume as os_set_system_volume
 
 RUNNER_PATH = Path(__file__).resolve().parent / "lua_runtime" / "runner.lua"
 DEFAULT_INIT_PATH = Path(__file__).resolve().parent / "lua_runtime" / "default_init.lua"
@@ -69,10 +73,13 @@ def get_user_lua_path() -> Path:
 
 
 def get_lua_state_path() -> Path:
-    """Return ~/.local/state/tunedeck/lua-state.json (respecting XDG_STATE_HOME)."""
+    """Return per-OS persistent state path (~/.local/state/tunedeck or Windows LocalAppData)."""
     xdg_state = os.environ.get("XDG_STATE_HOME")
-    base = Path(xdg_state) if xdg_state else (Path.home() / ".local" / "state")
-    return base / "tunedeck" / "lua-state.json"
+    if xdg_state:
+        return Path(xdg_state) / "tunedeck" / "lua-state.json"
+    if sys.platform.startswith(("win", "darwin")):
+        return Path(user_state_dir("tunedeck", appauthor=False)) / "lua-state.json"
+    return Path.home() / ".local" / "state" / "tunedeck" / "lua-state.json"
 
 
 def ensure_default_lua_config(target_path: Optional[Path] = None) -> Path:
@@ -262,8 +269,87 @@ class LuaEngine:
         except json.JSONDecodeError as exc:
             return {"ok": False, "error": f"Invalid JSON from Lua runner: {exc}"}
 
+    def _builtin_fallback_snapshot(self) -> LuaConfigSnapshot:
+        """Provide functional default deck controls when LuaJIT/Lua isn't installed yet."""
+        return LuaConfigSnapshot(
+            ok=True,
+            lua_binary=None,
+            script_path=str(self.script_path),
+            sidebar=LuaSidebarConfig(anchor="auto"),
+            presets=[
+                LuaCustomPreset(
+                    id="harman_warm", name="Harman Warm",
+                    bands=[3, 2, 1, 0, 0, 0, 1, 2, 1, 0], headroom_db=-3.0,
+                ),
+                LuaCustomPreset(
+                    id="late_night", name="Late Night",
+                    bands=[-2, -1, 0, 1, 2, 2, 1, 0, -1, -2], headroom_db=-2.0,
+                ),
+                LuaCustomPreset(
+                    id="deep_focus", name="Deep Focus",
+                    bands=[1, 1, 0, 0, 2, 3, 2, 0, -1, -1], headroom_db=-3.0,
+                ),
+            ],
+            actions=[
+                LuaActionButton(
+                    id="focus_anc", kind="toggle", icon="bolt", default=False,
+                    label="Focus Mode", subtitle="ANC · 60%",
+                    description="ANC active + comfortable 60% OS volume",
+                ),
+                LuaActionButton(
+                    id="quick_chat", kind="button", icon="chat",
+                    label="Quick Chat", subtitle="TalkThru · 25%",
+                    description="Boost nearby voices (TalkThru) + 25% volume",
+                ),
+                LuaActionButton(
+                    id="safe_cap", kind="slider", icon="shield",
+                    min_val=20, max_val=85, default=65, unit="%",
+                    label="Safe Volume Cap",
+                    description="Drag or scroll to adjust OS volume cap",
+                ),
+            ],
+            hooks=[],
+        )
+
+    def _apply_ui_overrides(self, actions: list[LuaActionButton]) -> list[LuaActionButton]:
+        """Merge persisted drag-reorder and icon/label overrides onto actions."""
+        ui_state = self.load_state().get("_ui") or {}
+        ui_actions = ui_state.get("actions") if isinstance(ui_state, dict) else {}
+        if not isinstance(ui_actions, dict):
+            ui_actions = {}
+
+        merged: list[LuaActionButton] = []
+        for a in actions:
+            ovr = ui_actions.get(a.id) or {}
+            merged.append(
+                LuaActionButton(
+                    id=a.id,
+                    label=str(ovr.get("label") or a.label),
+                    subtitle=str(ovr["subtitle"] if "subtitle" in ovr else a.subtitle),
+                    icon=str(ovr.get("icon") or a.icon),
+                    description=a.description,
+                    kind=a.kind,
+                    default=a.default,
+                    min_val=a.min_val,
+                    max_val=a.max_val,
+                    unit=a.unit,
+                    hidden=bool(ovr.get("hidden", a.hidden)),
+                )
+            )
+        saved_order = ui_state.get("order") if isinstance(ui_state, dict) else None
+        if isinstance(saved_order, list) and saved_order:
+            pos_map = {aid: i for i, aid in enumerate(saved_order)}
+            merged.sort(key=lambda act: pos_map.get(act.id, len(saved_order) + 100))
+        return merged
+
     def reload(self) -> LuaConfigSnapshot:
         """Load and validate user init.lua configuration + UI customization overrides."""
+        if not self.lua_binary:
+            snap = self._builtin_fallback_snapshot()
+            snap.actions = self._apply_ui_overrides(snap.actions)
+            self.snapshot = snap
+            return self.snapshot
+
         if not self.script_path.exists():
             self.snapshot = LuaConfigSnapshot(
                 ok=True,
@@ -284,7 +370,7 @@ class LuaEngine:
 
         sb_raw = raw.get("sidebar") or {}
         anchor = str(sb_raw.get("anchor", "bottom-left")).lower()
-        if anchor not in ("bottom-left", "bottom-right", "left", "right"):
+        if anchor not in ("auto", "bottom-left", "bottom-right", "top-right", "left", "right"):
             anchor = "bottom-left"
         side = str(sb_raw.get("side", "left" if "left" in anchor else "right")).lower()
         if side not in ("left", "right"):
@@ -329,12 +415,6 @@ class LuaEngine:
                 )
             )
 
-        # Merge UI overrides (drag order, icon picker overrides, hidden flags)
-        ui_state = self.load_state().get("_ui") or {}
-        ui_actions = ui_state.get("actions") if isinstance(ui_state, dict) else {}
-        if not isinstance(ui_actions, dict):
-            ui_actions = {}
-
         actions: list[LuaActionButton] = []
         for idx, a in enumerate(raw.get("actions") or []):
             if not isinstance(a, dict):
@@ -343,28 +423,22 @@ class LuaEngine:
             kind = str(a.get("kind") or "button").lower()
             if kind not in ("button", "toggle", "slider"):
                 kind = "button"
-            ovr = ui_actions.get(aid) or {}
             actions.append(
                 LuaActionButton(
                     id=aid,
-                    label=str(ovr.get("label") or a.get("label") or f"Action {idx + 1}"),
-                    subtitle=str(ovr["subtitle"] if "subtitle" in ovr else (a.get("subtitle") or "")),
-                    icon=str(ovr.get("icon") or a.get("icon") or ""),
+                    label=str(a.get("label") or f"Action {idx + 1}"),
+                    subtitle=str(a.get("subtitle") or ""),
+                    icon=str(a.get("icon") or ""),
                     description=str(a.get("description") or ""),
                     kind=kind,
                     default=a.get("default"),
                     min_val=int(a.get("min", 0)),
                     max_val=int(a.get("max", 100)),
                     unit=str(a.get("unit") or ""),
-                    hidden=bool(ovr.get("hidden", a.get("hidden", False))),
+                    hidden=bool(a.get("hidden", False)),
                 )
             )
-
-        # Apply saved drag-reorder sequence
-        saved_order = ui_state.get("order") if isinstance(ui_state, dict) else None
-        if isinstance(saved_order, list) and saved_order:
-            pos_map = {aid: i for i, aid in enumerate(saved_order)}
-            actions.sort(key=lambda act: pos_map.get(act.id, len(saved_order) + 100))
+        actions = self._apply_ui_overrides(actions)
 
         hooks = [str(h) for h in (raw.get("hooks") or [])]
 
@@ -384,7 +458,12 @@ class LuaEngine:
         self, hook_name: str, data: Optional[dict[str, Any]] = None
     ) -> tuple[list[dict[str, Any]], Optional[str]]:
         """Invoke a Lua lifecycle hook or custom action and return validated action dicts."""
-        if not self.script_path.exists() or not self.lua_binary:
+        if not self.lua_binary:
+            if hook_name == "on_action" and data:
+                return self._builtin_fallback_action(data), None
+            return [], None
+
+        if not self.script_path.exists():
             return [], None
 
         if hook_name != "on_action" and hook_name not in self.snapshot.hooks:
@@ -405,6 +484,32 @@ class LuaEngine:
         actions = res.get("actions") or []
         err = None if res.get("ok") else res.get("error")
         return [a for a in actions if isinstance(a, dict)], err
+
+    @staticmethod
+    def _builtin_fallback_action(data: dict[str, Any]) -> list[dict[str, Any]]:
+        aid = str(data.get("action_id") or "")
+        val = data.get("value")
+        dev = data.get("device") or {}
+        if aid == "focus_anc":
+            if val:
+                out = [{"type": "set_system_volume", "percent": 60}, {"type": "set_badge", "text": "FOCUS"}, {"type": "toast", "title": "Focus Mode", "body": "ANC · 60%"}]
+                if dev.get("has_anc"):
+                    out.insert(0, {"type": "set_noise_mode", "mode": "anc"})
+                return out
+            out = [{"type": "set_badge", "text": ""}, {"type": "toast", "title": "Focus Off", "body": "Ambient"}]
+            if dev.get("has_ambient_aware"):
+                out.insert(0, {"type": "set_noise_mode", "mode": "ambient"})
+            return out
+        if aid == "quick_chat":
+            out = [{"type": "set_system_volume", "percent": 25}, {"type": "set_badge", "text": "CHAT"}, {"type": "toast", "title": "Quick Chat", "body": "TalkThru · 25%"}]
+            if dev.get("has_talkthru"):
+                out.insert(0, {"type": "set_noise_mode", "mode": "talkthru"})
+            elif dev.get("has_ambient_aware"):
+                out.insert(0, {"type": "set_noise_mode", "mode": "ambient"})
+            return out
+        if aid == "safe_cap" and val is not None:
+            return [{"type": "set_system_volume", "percent": int(val)}]
+        return []
 
     def apply_actions(
         self,
@@ -459,24 +564,32 @@ class LuaEngine:
             elif atype == "notify":
                 title = str(act.get("title", "TuneDeck"))[:120]
                 body = str(act.get("body", ""))[:250]
+                sent_native = False
                 if shutil.which("notify-send"):
                     try:
-                        subprocess.run(["notify-send", "-a", "TuneDeck", title, body], timeout=2)
+                        res = subprocess.run(["notify-send", "-a", "TuneDeck", title, body], timeout=2)
+                        sent_native = res.returncode == 0
                     except Exception:
                         pass
+                elif sys.platform == "darwin" and shutil.which("osascript"):
+                    try:
+                        esc_t = title.replace('"', '\\"')
+                        esc_b = body.replace('"', '\\"')
+                        subprocess.run(
+                            ["osascript", "-e", f'display notification "{esc_b}" with title "{esc_t}"'],
+                            timeout=2,
+                        )
+                        sent_native = True
+                    except Exception:
+                        pass
+                if not sent_native and ui_callback:
+                    ui_callback(f"tray_notify:{title}|{body}")
                 executed.append("notify")
 
             elif atype == "set_system_volume":
                 pct = max(0, min(100, int(act.get("percent", 50))))
-                if shutil.which("wpctl"):
-                    try:
-                        subprocess.run(
-                            ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"],
-                            timeout=2,
-                        )
-                        _log(f"PipeWire volume -> {pct}%")
-                    except Exception:
-                        pass
+                if os_set_system_volume(pct):
+                    _log(f"System volume -> {pct}%")
                 executed.append(f"set_system_volume:{pct}")
 
             elif atype == "hypr_dispatch":
