@@ -37,11 +37,14 @@ hl.on("hyprland.start", function()
 end)
 hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))
 hl.window_rule({
-    match     = { title = "^TuneDeck Sidebar$" },
-    float     = true,
-    pin       = true,
-    center    = false,
-    animation = "popin",
+    match       = { title = "^TuneDeck Sidebar$" },
+    float       = true,
+    pin         = true,
+    border_size = 0,
+    rounding    = 22,
+    no_dim      = true,
+    move        = "72 (monitor_h-window_h-14)",
+    animation   = "popin 85%",
 })
 ```
 
