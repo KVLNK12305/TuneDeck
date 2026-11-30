@@ -66,24 +66,29 @@ QFrame#cardFrameHover:hover {{
     border-color: {pal.accent};
 }}
 
-/* Sleek Centered Pill Switcher Tab Bar */
+/* Sleek Pill Switcher Tab Bar (zero native base hairline) */
 QTabWidget::pane {{
     border: none;
     background: transparent;
 }}
 
+QTabWidget::tab-bar {{
+    alignment: left;
+    left: 20px;
+}}
+
 QTabBar {{
-    background: {pal.surface};
-    border-radius: 14px;
-    padding: 4px;
+    background: transparent;
+    border: none;
 }}
 
 QTabBar::tab {{
-    background: transparent;
+    background: {pal.surface};
     color: {pal.text_secondary};
-    padding: 8px 22px;
-    margin: 4px 4px;
+    padding: 8px 20px;
+    margin: 10px 6px 2px 0px;
     border-radius: 12px;
+    border: 1px solid {pal.border};
     font-size: 12px;
     font-weight: 700;
 }}
@@ -91,6 +96,7 @@ QTabBar::tab {{
 QTabBar::tab:selected {{
     background: {pal.accent};
     color: {pal.accent_text};
+    border-color: {pal.accent};
 }}
 
 QTabBar::tab:hover:!selected {{

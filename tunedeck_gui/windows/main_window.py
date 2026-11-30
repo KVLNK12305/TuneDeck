@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
         # 2. Pill Navigation Tabs
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setDrawBase(False)
         main_layout.addWidget(self.tabs)
 
         # Tab 1: Sound & Noise Studio

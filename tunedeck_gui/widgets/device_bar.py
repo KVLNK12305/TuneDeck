@@ -54,11 +54,23 @@ class DeviceBarWidget(QWidget):
 
         logo_path = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
         if logo_path.is_file():
-            logo_pix = QPixmap(str(logo_path)).scaled(
-                26, 26, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            sz = 28
+            raw_pix = QPixmap(str(logo_path)).scaled(
+                sz, sz, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
             )
+            rounded = QPixmap(sz, sz)
+            rounded.fill(Qt.GlobalColor.transparent)
+            from PySide6.QtGui import QPainter, QPainterPath
+            p = QPainter(rounded)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            clip = QPainterPath()
+            clip.addRoundedRect(0, 0, sz, sz, 7, 7)
+            p.setClipPath(clip)
+            p.drawPixmap(0, 0, raw_pix)
+            p.end()
             logo_img = QLabel()
-            logo_img.setPixmap(logo_pix)
+            logo_img.setPixmap(rounded)
+            logo_img.setFixedSize(sz, sz)
             logo_img.setToolTip("TuneDeck")
             layout.addWidget(logo_img)
 
@@ -68,16 +80,19 @@ class DeviceBarWidget(QWidget):
         )
         layout.addWidget(self.brand_lbl)
 
-        # Status pill badge
+        # Compact scoped status pill badge (prevents background cascade onto child labels)
         self.status_pill = QWidget()
+        self.status_pill.setObjectName("statusPill")
+        self.status_pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.status_pill.setFixedHeight(26)
         sp_lay = QHBoxLayout(self.status_pill)
-        sp_lay.setContentsMargins(10, 4, 11, 4)
+        sp_lay.setContentsMargins(10, 0, 11, 0)
         sp_lay.setSpacing(6)
         self.status_dot = QLabel("●")
-        self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_GREEN}; font-size: 11px;")
+        self.status_dot.setStyleSheet(f"color: {COLOR_ACCENT_GREEN}; font-size: 10px; background: transparent;")
         sp_lay.addWidget(self.status_dot)
         self.status_text = QLabel("Connected")
-        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_ACCENT_GREEN};")
+        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {COLOR_ACCENT_GREEN}; background: transparent;")
         sp_lay.addWidget(self.status_text)
         layout.addWidget(self.status_pill)
 
@@ -187,10 +202,12 @@ class DeviceBarWidget(QWidget):
             self.conn_btn.setText("Connect")
             self.power_btn.setEnabled(False)
 
-        self.status_pill.setStyleSheet(f"background-color: {bg}; border-radius: 11px;")
-        self.status_dot.setStyleSheet(f"color: {col}; font-size: 11px;")
+        self.status_pill.setStyleSheet(
+            f"#statusPill {{ background-color: {bg}; border-radius: 13px; border: 1px solid {bg}; }}"
+        )
+        self.status_dot.setStyleSheet(f"color: {col}; font-size: 10px; background: transparent;")
         self.status_text.setText(txt)
-        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {col};")
+        self.status_text.setStyleSheet(f"font-size: 11px; font-weight: 700; color: {col}; background: transparent;")
         self.status_text.setToolTip(message)
 
     def set_active_model(self, model_name: str):
