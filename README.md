@@ -5,9 +5,42 @@
 
 # TuneDeck
 
-A terminal, desktop, tray sidebar, and CLI controller for JBL headphones that use the Airoha RACE protocol over Bluetooth RFCOMM.
+A terminal, desktop studio, tray deck, and CLI controller for JBL headphones that use the Airoha RACE protocol over Bluetooth RFCOMM.
 
 > Independent project. Not affiliated with or endorsed by JBL, Harman, or Samsung. Trademarks belong to their owners.
+
+## Preview
+
+<table>
+  <tr>
+    <td width="64%" align="center">
+      <img src="assets/screenshots/studio_eq.png" alt="TuneDeck Audio Studio &amp; Interactive EQ"><br>
+      <sub><b>Audio Studio</b> — live theme sync, draggable 10-band EQ curve, and hardware hero</sub>
+    </td>
+    <td width="36%" align="center">
+      <img src="assets/screenshots/quick_deck.png" alt="TuneDeck Quick Control Deck"><br>
+      <sub><b>Quick Tray Deck</b> — customizable pill deck anchored beside your tray</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>More views: inline EQ Curve drawer &amp; Battery Health telemetry chart</summary>
+
+<table>
+  <tr>
+    <td width="36%" align="center">
+      <img src="assets/screenshots/quick_deck_eq.png" alt="Quick Deck EQ Curves Drawer"><br>
+      <sub><b>Inline EQ Curves</b> — switch curves from the deck or jump to 10-band studio</sub>
+    </td>
+    <td width="64%" align="center">
+      <img src="assets/screenshots/battery_health.png" alt="Battery Health Telemetry Chart"><br>
+      <sub><b>Battery Health &amp; Telemetry</b> — live discharge timeline, cycle count (EFC), and retention</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ## What's New in v0.3.0
 
