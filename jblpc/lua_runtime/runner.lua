@@ -396,6 +396,7 @@ if mode == 'inspect' then
                 actions_meta[#actions_meta + 1] = {
                     id = act.id or ('action_' .. i),
                     label = act.label or act.id or ('Action ' .. i),
+                    subtitle = act.subtitle or '',
                     icon = act.icon or '',
                     description = act.description or '',
                     kind = act.type or 'button',

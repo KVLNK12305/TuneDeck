@@ -88,10 +88,10 @@ def ensure_default_lua_config(target_path: Optional[Path] = None) -> Path:
 class LuaSidebarConfig:
     anchor: str = "bottom-left"
     side: str = "left"
-    width: int = 356
-    height: int = 470
+    width: int = 350
+    height: int = 340
     margin: int = 14
-    margin_left: int = 68
+    margin_left: int = 72
     margin_bottom: int = 14
     opacity: float = 0.95
     auto_show: bool = False
@@ -104,6 +104,7 @@ class LuaSidebarConfig:
 class LuaActionButton:
     id: str
     label: str
+    subtitle: str = ""
     icon: str = ""
     description: str = ""
     kind: str = "button"  # "button", "toggle", "slider"
@@ -188,10 +189,11 @@ class LuaEngine:
         action_id: Optional[str] = None,
         icon: Optional[str] = None,
         label: Optional[str] = None,
+        subtitle: Optional[str] = None,
         hidden: Optional[bool] = None,
         reset: bool = False,
     ) -> None:
-        """Save sidebar drag-order & icon/label overrides into state JSON without mangling init.lua."""
+        """Save sidebar drag-order & icon/label/subtitle overrides cleanly without mangling init.lua."""
         state = self.load_state()
         if reset:
             state.pop("_ui", None)
@@ -213,6 +215,8 @@ class LuaEngine:
                 entry["icon"] = icon
             if label is not None:
                 entry["label"] = label
+            if subtitle is not None:
+                entry["subtitle"] = subtitle
             if hidden is not None:
                 entry["hidden"] = bool(hidden)
 
@@ -288,10 +292,10 @@ class LuaEngine:
         sidebar = LuaSidebarConfig(
             anchor=anchor,
             side=side,
-            width=max(280, min(520, int(sb_raw.get("width", 356)))),
-            height=max(320, min(900, int(sb_raw.get("height", 470)))),
+            width=max(280, min(520, int(sb_raw.get("width", 350)))),
+            height=max(240, min(900, int(sb_raw.get("height", 340)))),
             margin=max(0, min(64, int(sb_raw.get("margin", 14)))),
-            margin_left=max(0, min(200, int(sb_raw.get("margin_left", 68)))),
+            margin_left=max(0, min(200, int(sb_raw.get("margin_left", 72)))),
             margin_bottom=max(0, min(200, int(sb_raw.get("margin_bottom", 14)))),
             opacity=max(0.5, min(1.0, float(sb_raw.get("opacity", 0.95)))),
             auto_show=bool(sb_raw.get("auto_show", False)),
@@ -344,6 +348,7 @@ class LuaEngine:
                 LuaActionButton(
                     id=aid,
                     label=str(ovr.get("label") or a.get("label") or f"Action {idx + 1}"),
+                    subtitle=str(ovr["subtitle"] if "subtitle" in ovr else (a.get("subtitle") or "")),
                     icon=str(ovr.get("icon") or a.get("icon") or ""),
                     description=str(a.get("description") or ""),
                     kind=kind,

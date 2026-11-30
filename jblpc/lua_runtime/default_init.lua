@@ -1,29 +1,25 @@
 -- TuneDeck User Configuration (~/.config/tunedeck/init.lua)
--- Versatile Lua customization for the Hyprland / Caelestia Sidebar.
+-- Compact Lua-customizable Quick Control Deck for Hyprland / Caelestia.
 --
 -- SAFETY GUARANTEE:
 --   Scripts run in a sandbox. Raw Bluetooth opcodes and destructive commands
 --   cannot be called from Lua. All EQ gains are clamped to [-12, +12] dB
 --   with automatic digital headroom protection, and hardware commands are
 --   rate-limited to protect your headset's controller.
---
--- CUSTOMIZING:
---   Click the edit (pencil) icon in the sidebar to drag-reorder actions or pick icons,
---   or add custom Lua presets/actions/hooks right here (hot-reloads automatically!).
 
 return {
-    -- ─── Tray Popover Geometry & Hyprland Behavior ───────────────────────
+    -- ─── Quick Control Deck Geometry & Behavior ──────────────────────────
     sidebar = {
         anchor = "bottom-left",  -- "bottom-left" (Caelestia tray), "bottom-right", "left", "right"
-        width = 356,             -- Compact popover width
-        height = 470,            -- Compact popover height
-        margin_left = 68,        -- Clears Caelestia's vertical left bar
+        width = 350,             -- Compact deck width
+        height = 340,            -- Auto-fits content height cleanly
+        margin_left = 72,        -- Clears Caelestia's left panel
         margin_bottom = 14,      -- Gap from bottom edge
-        opacity = 0.95,          -- Window translucency (0.5 - 1.0)
-        auto_show = false,         -- Sits quietly in bottom-left tray; click icon or SUPER+J to open
+        opacity = 0.96,          -- Deck translucency (0.5 - 1.0)
+        auto_show = false,         -- Click tray icon or press SUPER+J to open deck
         auto_hide = true,          -- Automatically hide when the headset disconnects
-        auto_hide_on_blur = true,  -- Close popover when clicking outside it
-        caelestia_sync = true,     -- Pull live Material/Catppuccin palette from ~/.local/state/caelestia/scheme.json
+        auto_hide_on_blur = true,  -- Dismiss deck when clicking outside it
+        caelestia_sync = true,     -- Sync Material You palette from ~/.local/state/caelestia/scheme.json
     },
 
     -- ─── Theme Overrides (optional; overrides Caelestia colors if set) ────
@@ -31,9 +27,7 @@ return {
         -- accent = "#FF6600",   -- Uncomment to force classic JBL Electric Orange
     },
 
-    -- ─── Custom Safe EQ Presets (rendered with live mini curves) ────────
-    -- Note: Hardware EQ writes stay gated behind TUNEDECK_EXPERIMENTAL=1;
-    -- presets safely preview & apply digital headroom scaling.
+    -- ─── Custom Safe EQ Presets (mini curve selector + full EQ deep-link) ─
     presets = {
         {
             id = "harman_warm",
@@ -52,7 +46,7 @@ return {
         },
     },
 
-    -- ─── Custom Quick Controls in the Tray Popover (button / toggle / slider) ──
+    -- ─── Custom Quick Controls in the Deck (toggle / button / slider) ──────
     -- Built-in crisp icons: "bolt", "chat", "volume", "anc", "ambient", "talkthru",
     -- "headphones", "music", "moon", "flame", "sparkles", "sliders", "shield", "lua"
     actions = {
@@ -61,7 +55,8 @@ return {
             type = "toggle",
             icon = "bolt",
             default = false,
-            label = "Focus",
+            label = "Focus Mode",
+            subtitle = "ANC · 60%",
             description = "ANC active + comfortable 60% OS volume",
             on_toggle = function(enabled, device, api)
                 api.set_state("focus_enabled", enabled)
@@ -69,11 +64,11 @@ return {
                     if device.has_anc then api.set_noise_mode("anc") end
                     api.set_system_volume(60)
                     api.set_badge("FOCUS")
-                    api.toast("Focus Mode", "ANC enabled · Volume 60%")
+                    api.toast("Focus Mode", "ANC · 60%")
                 else
                     if device.has_ambient_aware then api.set_noise_mode("ambient") end
                     api.set_badge("")
-                    api.toast("Focus Off", "Returned to Ambient")
+                    api.toast("Focus Off", "Ambient")
                 end
             end,
         },
@@ -82,6 +77,7 @@ return {
             type = "button",
             icon = "chat",
             label = "Quick Chat",
+            subtitle = "TalkThru · 25%",
             description = "Boost nearby voices (TalkThru) + 25% volume",
             on_click = function(device, api)
                 if device.has_talkthru then
@@ -91,7 +87,7 @@ return {
                 end
                 api.set_system_volume(25)
                 api.set_badge("CHAT")
-                api.toast("Quick Chat", "Voices amplified · Vol 25%")
+                api.toast("Quick Chat", "TalkThru · 25%")
             end,
         },
         {

@@ -38,14 +38,15 @@ def test_default_init_lua_loads_cleanly(tmp_path, lua_bin):
 
     assert snap.ok is True, f"Lua error: {snap.error}"
     assert snap.sidebar.anchor == "bottom-left"
-    assert snap.sidebar.width == 356
-    assert snap.sidebar.height == 470
+    assert snap.sidebar.width == 350
+    assert snap.sidebar.height == 340
     assert snap.sidebar.caelestia_sync is True
     assert len(snap.presets) == 3
     assert snap.presets[0].id == "harman_warm"
     assert snap.presets[0].headroom_db == -3.0
     assert len(snap.actions) == 3
     assert snap.actions[0].icon == "bolt"
+    assert snap.actions[0].subtitle == "ANC · 60%"
     assert "on_connect" in snap.hooks
 
 
