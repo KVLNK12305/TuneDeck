@@ -1,17 +1,16 @@
 """
-Fancy Custom-Painted Interactive Controls for TuneDeck Sidebar.
+Fancy Custom-Painted Quick Settings Deck Controls for TuneDeck.
 
-Includes:
-- BatteryRingWidget: radial circular battery arc gauge with live charge tinting
-- InteractiveLevelBar: tactile drag + click + scroll-wheel pill slider with vector icon & glow fill
-- PresetCurvePill: clickable EQ preset card painting its own live spline response curve
-- DraggableActionTile / DraggableActionSlider: reorderable quick controls with Customize mode drag handles
-- IconCustomizerSheet: inline visual icon-grid & label editor that persists customizations cleanly
+Visual design inspired by GNOME / Caelestia Quick Settings decks:
+- BatteryPillButton: compact top-left [battery icon + %] capsule button
+- DeckTrackSlider: circular icon button + sleek thin filled groove + crisp white thumb knob
+- DeckPillTile: 2-column pill tile with optional split right chevron arrow (expandable drawers)
+- BatteryRingWidget, InteractiveLevelBar, PresetCurvePill, DraggableActionTile: preserved helpers
+- ActionDockContainer & IconCustomizerSheet: drag-reorder drop target & visual icon/label/subtitle picker
 """
 
 from __future__ import annotations
 
-import json
 from typing import Optional
 
 from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
@@ -24,7 +23,6 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -43,72 +41,73 @@ from ..icons import ICON_CATALOG, render_icon_pixmap, render_mini_eq_pixmap, res
 MIME_ACTION_REORDER = "application/x-tunedeck-action-id"
 
 
-class BatteryRingWidget(QWidget):
-    """Compact circular arc gauge displaying battery percentage inside a glowing ring."""
+class BatteryPillButton(QFrame):
+    """Top-left compact capsule pill showing [battery icon + %] matching GNOME Quick Settings."""
+
+    clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(40, 40)
         self._battery = -1
         self._connected = False
         self._pal = SidebarPalette()
+        self.setFixedHeight(34)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("deckUtilityPill")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
-    def update_state(self, battery: int, connected: bool, pal: SidebarPalette) -> None:
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 0, 13, 0)
+        lay.setSpacing(6)
+        self._icon_lbl = QLabel()
+        self._icon_lbl.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(self._icon_lbl)
+        self._pct_lbl = QLabel("--%")
+        self._pct_lbl.setStyleSheet("font-size: 12px; font-weight: 700; background: transparent; border: none;")
+        lay.addWidget(self._pct_lbl)
+        self._refresh()
+
+    def update_state(self, battery: int, connected: bool, pal: SidebarPalette, device_name: str = "") -> None:
         self._battery = battery
         self._connected = connected
         self._pal = pal
-        self.update()
+        status = f"{battery}%" if (connected and battery >= 0) else ("On" if connected else "Offline")
+        self._pct_lbl.setText(status)
+        if device_name:
+            self.setToolTip(f"{device_name} ({status}) — click for Battery Health")
+        self._refresh()
 
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        rect = QRectF(4.0, 4.0, self.width() - 8.0, self.height() - 8.0)
-
-        # Ring color by charge / connection state
+    def _refresh(self) -> None:
         if not self._connected:
-            arc_col = QColor(self._pal.text_muted)
+            tint = self._pal.text_muted
         elif 0 <= self._battery <= 20:
-            arc_col = QColor(self._pal.error)
+            tint = self._pal.error
         elif 0 <= self._battery <= 50:
-            arc_col = QColor(self._pal.warning)
+            tint = self._pal.warning
         else:
-            arc_col = QColor(self._pal.success if self._battery >= 80 else self._pal.accent)
+            tint = self._pal.success
+        self._icon_lbl.setPixmap(render_icon_pixmap("battery", size=16, color_hex=tint))
+        txt_col = self._pal.text_primary if self._connected else self._pal.text_muted
+        self._pct_lbl.setStyleSheet(
+            f"font-size: 12px; font-weight: 700; color: {txt_col}; background: transparent; border: none;"
+        )
 
-        # Subtle backing track
-        track_col = QColor(self._pal.border)
-        track_col.setAlpha(170)
-        p.setPen(QPen(track_col, 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(rect, 0, 360 * 16)
-
-        pct = 100 if (self._connected and self._battery < 0) else max(0, min(100, self._battery))
-        if self._connected and pct > 0:
-            p.setPen(QPen(arc_col, 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawArc(rect, 90 * 16, int(-(pct / 100.0) * 360 * 16))
-
-        # Center percentage text
-        txt = f"{self._battery}" if (self._connected and self._battery >= 0) else ("OK" if self._connected else "--")
-        font = QFont()
-        font.setPixelSize(11 if len(txt) <= 2 else 10)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QColor(self._pal.text_primary if self._connected else self._pal.text_muted))
-        p.drawText(QRectF(0, 0, self.width(), self.height()), Qt.AlignmentFlag.AlignCenter, txt)
-        p.end()
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
 
 
-class InteractiveLevelBar(QFrame):
+class DeckTrackSlider(QFrame):
     """
-    Custom-painted Material You capsule slider.
-
-    Supports horizontal drag, click-to-jump, mouse-wheel step, optional left-icon click
-    (e.g., Mute/Unmute), and optional drag-reorder handle in Customize mode.
+    GNOME Quick Settings style slider row:
+    [ 34x34 circular icon button ]  [ filled pill groove with circular white thumb knob ]
     """
 
-    value_changed = Signal(int)      # emitted live on drag/wheel
-    value_committed = Signal(int)    # emitted on mouse release or wheel
-    icon_clicked = Signal()          # emitted when clicking the left icon zone
-    customize_clicked = Signal()     # emitted when clicking gear/icon in Customize mode
+    value_changed = Signal(int)
+    value_committed = Signal(int)
+    icon_clicked = Signal()
+    customize_clicked = Signal()
 
     def __init__(
         self,
@@ -134,9 +133,15 @@ class InteractiveLevelBar(QFrame):
         self._customize_mode = False
         self._pal = SidebarPalette()
 
-        self.setFixedHeight(40)
+        self.setFixedHeight(36)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._update_tooltip()
+
+    def _update_tooltip(self) -> None:
+        base = self._label or "Level"
+        state = "Muted" if self._muted else f"{self._value}{self._unit}"
+        self.setToolTip(f"{base}: {state}")
 
     def set_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
@@ -147,6 +152,7 @@ class InteractiveLevelBar(QFrame):
         if clamped == self._value:
             return
         self._value = clamped
+        self._update_tooltip()
         self.update()
         if emit:
             self.value_changed.emit(self._value)
@@ -156,6 +162,7 @@ class InteractiveLevelBar(QFrame):
 
     def set_muted(self, muted: bool) -> None:
         self._muted = muted
+        self._update_tooltip()
         self.update()
 
     def set_customize_mode(self, enabled: bool) -> None:
@@ -163,43 +170,35 @@ class InteractiveLevelBar(QFrame):
         self.setCursor(Qt.CursorShape.OpenHandCursor if enabled else Qt.CursorShape.PointingHandCursor)
         self.update()
 
-    def set_meta(self, icon: str, label: str) -> None:
-        self._icon_key = resolve_icon_key(icon, self.action_id, label)
-        self._label = label
-        self.update()
+    def _track_bounds(self) -> tuple[float, float]:
+        left_start = 46.0 if not (self._customize_mode and self.action_id) else 62.0
+        right_end = float(self.width()) - 10.0
+        return left_start, max(left_start + 20.0, right_end)
 
     def _x_to_val(self, x: float) -> int:
-        # Leave small horizontal margins for clean edges
-        pad = 6.0
-        usable = max(1.0, self.width() - pad * 2)
-        ratio = max(0.0, min(1.0, (x - pad) / usable))
+        x0, x1 = self._track_bounds()
+        ratio = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
         return int(round(self._min + ratio * (self._max - self._min)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
             if self._customize_mode and self.action_id:
-                # Leftmost 28px starts reorder drag; clicking rest edits icon/label
-                if pos.x() <= 28:
+                if pos.x() <= 22:
                     self._start_drag()
                 else:
                     self.customize_clicked.emit()
                 return
-
-            # Leftmost 34px toggles icon action (e.g. Mute on volume bar)
-            if pos.x() <= 34:
+            if pos.x() <= 38:
                 self.icon_clicked.emit()
                 return
-
             self._dragging = True
-            new_val = self._x_to_val(pos.x())
-            self.set_value(new_val, emit=True)
+            self.set_value(self._x_to_val(pos.x()), emit=True)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._dragging:
-            new_val = self._x_to_val(event.position().x())
-            self.set_value(new_val, emit=True)
+            self.set_value(self._x_to_val(event.position().x()), emit=True)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -213,8 +212,7 @@ class InteractiveLevelBar(QFrame):
             return
         delta = event.angleDelta().y()
         step = max(1, (self._max - self._min) // 25)
-        new_val = self._value + (step if delta > 0 else -step)
-        self.set_value(new_val, emit=True)
+        self.set_value(self._value + (step if delta > 0 else -step), emit=True)
         self.value_committed.emit(self._value)
         event.accept()
 
@@ -231,225 +229,153 @@ class InteractiveLevelBar(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        w, h = float(self.width()), float(self.height())
-        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
-        radius = 11.0
+        h = float(self.height())
+        cy = h / 2.0
 
-        # Capsule track background
-        p.setPen(QPen(QColor(self._pal.accent if self._customize_mode else self._pal.border), 1.2 if self._customize_mode else 1.0))
-        p.setBrush(QBrush(QColor(self._pal.surface_alt)))
-        p.drawRoundedRect(rect, radius, radius)
-
-        # Clip inner fill bar to rounded capsule
-        clip_path = QPainterPath()
-        clip_path.addRoundedRect(QRectF(1.5, 1.5, w - 3.0, h - 3.0), radius - 1, radius - 1)
-        p.save()
-        p.setClipPath(clip_path)
-
-        ratio = (self._value - self._min) / float(self._max - self._min)
-        fill_w = max(0.0, min(w, ratio * w))
-        accent_q = QColor(self._pal.text_muted if self._muted else self._pal.accent)
-        grad = QLinearGradient(0, 0, max(1.0, fill_w), 0)
-        c_left = QColor(accent_q)
-        c_left.setAlpha(155)
-        c_right = QColor(accent_q)
-        c_right.setAlpha(225)
-        grad.setColorAt(0.0, c_left)
-        grad.setColorAt(1.0, c_right)
-        p.fillRect(QRectF(0, 0, fill_w, h), QBrush(grad))
-
-        # Bright active edge highlight on fill tip
-        if 4 < fill_w < w - 3:
-            edge = QColor(self._pal.accent_text)
-            edge.setAlpha(120)
-            p.fillRect(QRectF(fill_w - 2.0, 6.0, 2.0, h - 12.0), edge)
-        p.restore()
-
-        # Left icon (or drag grip in customize mode)
-        icon_x = 10.0
+        btn_x = 0.0
         if self._customize_mode and self.action_id:
-            grip_pm = render_icon_pixmap("drag", size=16, color_hex=self._pal.accent)
-            p.drawPixmap(QPointF(6.0, (h - 16) / 2.0), grip_pm)
-            icon_x = 26.0
+            grip_pm = render_icon_pixmap("drag", size=14, color_hex=self._pal.accent)
+            p.drawPixmap(QPointF(1.0, (h - 14) / 2.0), grip_pm)
+            btn_x = 18.0
+
+        # Circular icon button (34x34)
+        btn_r = 17.0
+        btn_rect = QRectF(btn_x, cy - btn_r, btn_r * 2, btn_r * 2)
+        p.setPen(QPen(QColor(self._pal.accent), 1.3) if self._customize_mode else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(self._pal.surface_alt)))
+        p.drawEllipse(btn_rect)
 
         use_icon = "mute" if self._muted else self._icon_key
-        icon_col = self._pal.accent_text if ratio > 0.16 and not self._muted else self._pal.text_primary
-        icon_pm = render_icon_pixmap(use_icon, size=18, color_hex=icon_col)
-        p.drawPixmap(QPointF(icon_x, (h - 18) / 2.0), icon_pm)
+        icon_col = self._pal.text_muted if self._muted else self._pal.text_primary
+        icon_pm = render_icon_pixmap(use_icon, size=17, color_hex=icon_col)
+        p.drawPixmap(QPointF(btn_x + btn_r - 8.5, cy - 8.5), icon_pm)
 
-        # Label text
-        font = QFont()
-        font.setPixelSize(11)
-        font.setBold(True)
-        p.setFont(font)
+        # Slim rounded track groove
+        x0, x1 = self._track_bounds()
+        track_w = x1 - x0
+        track_h = 10.0
+        track_rect = QRectF(x0, cy - track_h / 2.0, track_w, track_h)
 
-        text_x = icon_x + 24.0
-        lbl_col = QColor(self._pal.accent_text if ratio > 0.45 and not self._muted else self._pal.text_primary)
-        p.setPen(lbl_col)
-        p.drawText(
-            QRectF(text_x, 0, w - text_x - 48.0, h),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            self._label,
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(self._pal.surface_alt)))
+        p.drawRoundedRect(track_rect, track_h / 2.0, track_h / 2.0)
+
+        ratio = (self._value - self._min) / float(self._max - self._min)
+        knob_cx = x0 + max(0.0, min(track_w, ratio * track_w))
+        fill_w = max(track_h, knob_cx - x0)
+
+        fill_col = QColor(self._pal.text_muted if self._muted else self._pal.accent)
+        p.setBrush(QBrush(fill_col))
+        p.drawRoundedRect(
+            QRectF(x0, cy - track_h / 2.0, min(track_w, fill_w), track_h),
+            track_h / 2.0,
+            track_h / 2.0,
         )
 
-        # Right value / mute readout
-        val_txt = "Muted" if self._muted else f"{self._value}{self._unit}"
-        val_col = QColor(self._pal.accent_text if ratio > 0.88 and not self._muted else self._pal.text_primary)
-        p.setPen(val_col)
-        p.drawText(
-            QRectF(w - 52.0, 0, 42.0, h),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-            val_txt,
-        )
+        # Crisp circular thumb knob
+        knob_r = 9.0
+        shadow_col = QColor(0, 0, 0, 70)
+        p.setBrush(QBrush(shadow_col))
+        p.drawEllipse(QPointF(knob_cx, cy + 1.0), knob_r + 0.5, knob_r + 0.5)
+
+        p.setBrush(QBrush(QColor("#FFFFFF")))
+        p.setPen(QPen(fill_col, 1.2))
+        p.drawEllipse(QPointF(knob_cx, cy), knob_r, knob_r)
+
+        # Subtle floating % label only while dragging or in customize mode
+        if self._dragging or self._customize_mode:
+            tag = f"{self._label} · {self._value}{self._unit}" if self._customize_mode else f"{self._value}{self._unit}"
+            font = QFont()
+            font.setPixelSize(9)
+            font.setBold(True)
+            p.setFont(font)
+            p.setPen(QColor(self._pal.text_secondary))
+            p.drawText(QRectF(x0, 0, track_w, 12), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, tag)
+
         p.end()
 
 
-class PresetCurvePill(QFrame):
-    """Clickable EQ Preset chip showing a live mini painted frequency response curve."""
-
-    clicked = Signal(object)
-
-    def __init__(self, preset, parent=None):
-        super().__init__(parent)
-        self.preset = preset
-        self._active = False
-        self._pal = SidebarPalette()
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setObjectName("presetPill")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setToolTip(f"{preset.name} • Headroom guard: {preset.headroom_db:.1f} dB")
-        self.setMinimumHeight(46)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 5, 8, 5)
-        lay.setSpacing(2)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self._curve_lbl = QLabel()
-        self._curve_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._curve_lbl.setStyleSheet("background: transparent; border: none;")
-        lay.addWidget(self._curve_lbl)
-
-        self._name_lbl = QLabel(preset.name)
-        self._name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self._name_lbl)
-        self._refresh()
-
-    def set_state(self, active: bool, pal: SidebarPalette) -> None:
-        self._active = active
-        self._pal = pal
-        self.setObjectName("presetPillActive" if active else "presetPill")
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        col = self._pal.accent_text if self._active else self._pal.accent
-        pm = render_mini_eq_pixmap(self.preset.bands, width=62, height=18, accent_hex=col)
-        self._curve_lbl.setPixmap(pm)
-        txt_col = self._pal.accent_text if self._active else self._pal.text_primary
-        self._name_lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: {'700' if self._active else '600'}; "
-            f"color: {txt_col}; background: transparent; border: none;"
-        )
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.preset)
-        super().mousePressEvent(event)
-
-
-class DraggableActionTile(QFrame):
+class DeckPillTile(QFrame):
     """
-    Icon-first button/toggle tile for Lua Quick Actions.
+    2-column GNOME Quick Settings style pill tile (52px tall, full capsule rounding).
 
-    Supports normal click/toggle AND drag-to-reorder / click-to-customize icon when
-    Customize Mode is active.
+    Supports:
+    - Single button/toggle pill: [ icon   Title / Subtitle ]
+    - Split expandable pill:     [ icon   Title / Subtitle  | -> ]
+    - Customize mode drag-reorder + click-to-customize icon/label/subtitle
     """
 
-    triggered = Signal(str, object)     # (action_id, value_or_None)
-    customize_requested = Signal(str)   # action_id
+    primary_clicked = Signal(str, object)   # (action_id, new_checked_or_None)
+    arrow_clicked = Signal(str)             # action_id
+    customize_requested = Signal(str)       # action_id
 
-    def __init__(self, action, pal: SidebarPalette, checked: bool = False, parent=None):
+    def __init__(
+        self,
+        action_id: str,
+        label: str,
+        icon: str = "sparkles",
+        subtitle: str = "",
+        kind: str = "button",
+        checked: bool = False,
+        expandable: bool = False,
+        customizable: bool = True,
+        pal: Optional[SidebarPalette] = None,
+        parent=None,
+    ):
         super().__init__(parent)
-        self.action = action
-        self.action_id = action.id
-        self._pal = pal
-        self._checked = bool(checked) if action.kind == "toggle" else False
+        self.action_id = action_id
+        self._label = label
+        self._subtitle = subtitle
+        self._icon = icon
+        self._kind = kind
+        self._checked = bool(checked)
+        self._expandable = expandable
+        self._customizable = customizable
         self._customize_mode = False
+        self._pal = pal or SidebarPalette()
+        self._hovered = False
         self._drag_start_pos: Optional[QPointF] = None
 
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(52)
+        self.setMinimumWidth(140)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(action.description or action.label)
-        self.setMinimumSize(82, 66)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 7, 6, 6)
-        lay.setSpacing(4)
-
-        top_bar = QHBoxLayout()
-        top_bar.setContentsMargins(0, 0, 0, 0)
-        self._grip_lbl = QLabel()
-        self._grip_lbl.setStyleSheet("background: transparent; border: none;")
-        self._grip_lbl.setVisible(False)
-        top_bar.addWidget(self._grip_lbl)
-        top_bar.addStretch()
-
-        self._edit_badge = QLabel()
-        self._edit_badge.setStyleSheet("background: transparent; border: none;")
-        self._edit_badge.setVisible(False)
-        top_bar.addWidget(self._edit_badge)
-        lay.addLayout(top_bar)
-
-        self._icon_lbl = QLabel()
-        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_lbl.setStyleSheet("background: transparent; border: none;")
-        lay.addWidget(self._icon_lbl)
-
-        self._text_lbl = QLabel(action.label)
-        self._text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._text_lbl.setWordWrap(False)
-        lay.addWidget(self._text_lbl)
-
-        self._refresh_visuals()
+    def set_meta(
+        self,
+        *,
+        label: Optional[str] = None,
+        subtitle: Optional[str] = None,
+        icon: Optional[str] = None,
+        checked: Optional[bool] = None,
+        pal: Optional[SidebarPalette] = None,
+    ) -> None:
+        if label is not None:
+            self._label = label
+        if subtitle is not None:
+            self._subtitle = subtitle
+        if icon is not None:
+            self._icon = icon
+        if checked is not None:
+            self._checked = bool(checked)
+        if pal is not None:
+            self._pal = pal
+        self.update()
 
     def set_customize_mode(self, enabled: bool) -> None:
-        self._customize_mode = enabled
-        self._grip_lbl.setVisible(enabled)
-        self._edit_badge.setVisible(enabled)
-        self.setCursor(Qt.CursorShape.OpenHandCursor if enabled else Qt.CursorShape.PointingHandCursor)
-        self._refresh_visuals()
+        self._customize_mode = enabled and self._customizable
+        self.setCursor(Qt.CursorShape.OpenHandCursor if self._customize_mode else Qt.CursorShape.PointingHandCursor)
+        self.update()
 
-    def set_checked(self, checked: bool) -> None:
-        self._checked = bool(checked)
-        self._refresh_visuals()
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
 
-    def update_palette(self, pal: SidebarPalette) -> None:
-        self._pal = pal
-        self._refresh_visuals()
-
-    def _refresh_visuals(self) -> None:
-        if self._customize_mode:
-            self.setObjectName("actionTileCustomize")
-            self._grip_lbl.setPixmap(render_icon_pixmap("drag", size=12, color_hex=self._pal.accent))
-            self._edit_badge.setPixmap(render_icon_pixmap("customize", size=12, color_hex=self._pal.accent))
-        elif self._checked:
-            self.setObjectName("actionTileActive")
-        else:
-            self.setObjectName("actionTile")
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-        icon_key = resolve_icon_key(self.action.icon, self.action.id, self.action.label)
-        active = self._checked and not self._customize_mode
-        fg = self._pal.accent_text if active else self._pal.text_primary
-        lbl_fg = self._pal.accent_text if active else self._pal.text_secondary
-        self._icon_lbl.setPixmap(render_icon_pixmap(icon_key, size=22, color_hex=fg))
-        self._text_lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: {'700' if active else '600'}; "
-            f"color: {lbl_fg}; background: transparent; border: none;"
-        )
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -470,23 +396,223 @@ class DraggableActionTile(QFrame):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._drag_start_pos is not None:
+            pos = event.position()
             self._drag_start_pos = None
+
             if self._customize_mode:
                 self.customize_requested.emit(self.action_id)
+                return
+
+            if self._expandable and pos.x() >= self.width() - 36:
+                self.arrow_clicked.emit(self.action_id)
+                return
+
+            if self._kind == "toggle":
+                self._checked = not self._checked
+                self.update()
+                self.primary_clicked.emit(self.action_id, self._checked)
             else:
-                if self.action.kind == "toggle":
-                    self._checked = not self._checked
-                    self._refresh_visuals()
-                    self.triggered.emit(self.action_id, self._checked)
-                else:
-                    self.triggered.emit(self.action_id, None)
+                self.primary_clicked.emit(self.action_id, None)
         super().mouseReleaseEvent(event)
 
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-class ActionDockContainer(QFrame):
-    """Drop-aware card container that supports drag-reordering child Lua controls."""
+        w, h = float(self.width()), float(self.height())
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        radius = h / 2.0 - 2.0  # Sleek capsule pill
 
-    reordered = Signal(str, str)  # (dragged_action_id, target_action_id)
+        active = self._checked and not self._customize_mode
+        bg_hex = self._pal.accent if active else (self._pal.hover if self._hovered else self._pal.surface_alt)
+        fg_hex = self._pal.accent_text if active else self._pal.text_primary
+        sub_hex = self._pal.accent_text if active else self._pal.text_secondary
+
+        if self._customize_mode:
+            pen = QPen(QColor(self._pal.accent), 1.4, Qt.PenStyle.DashLine)
+        elif self._hovered and not active:
+            pen = QPen(QColor(self._pal.accent), 1.0)
+        else:
+            pen = Qt.PenStyle.NoPen
+
+        p.setPen(pen)
+        p.setBrush(QBrush(QColor(bg_hex)))
+        p.drawRoundedRect(rect, radius, radius)
+
+        # Left icon
+        icon_key = resolve_icon_key(self._icon, self.action_id, self._label)
+        icon_pm = render_icon_pixmap(icon_key, size=18, color_hex=fg_hex)
+        p.drawPixmap(QPointF(15.0, (h - 18.0) / 2.0), icon_pm)
+
+        # Text column bounds
+        text_x = 40.0
+        text_right = (w - 40.0) if (self._expandable and not self._customize_mode) else (w - 14.0)
+        text_w = max(20.0, text_right - text_x)
+
+        title_font = QFont()
+        title_font.setPixelSize(12)
+        title_font.setBold(True)
+        p.setFont(title_font)
+        p.setPen(QColor(fg_hex))
+
+        if self._subtitle:
+            p.drawText(
+                QRectF(text_x, 9.0, text_w, 18.0),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._label,
+            )
+            sub_font = QFont()
+            sub_font.setPixelSize(10)
+            p.setFont(sub_font)
+            sub_col = QColor(sub_hex)
+            if active:
+                sub_col.setAlpha(215)
+            p.setPen(sub_col)
+            p.drawText(
+                QRectF(text_x, 26.0, text_w, 16.0),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._subtitle,
+            )
+        else:
+            p.drawText(
+                QRectF(text_x, 0.0, text_w, h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._label,
+            )
+
+        # Right split divider + chevron or Customize edit cue
+        if self._customize_mode:
+            edit_pm = render_icon_pixmap("customize", size=13, color_hex=self._pal.accent)
+            p.drawPixmap(QPointF(w - 24.0, (h - 13.0) / 2.0), edit_pm)
+        elif self._expandable:
+            div_col = QColor(fg_hex)
+            div_col.setAlpha(45)
+            p.setPen(QPen(div_col, 1.0))
+            div_x = w - 36.0
+            p.drawLine(QPointF(div_x, 8.0), QPointF(div_x, h - 8.0))
+            arr_pm = render_icon_pixmap("arrow_right", size=14, color_hex=fg_hex)
+            p.drawPixmap(QPointF(div_x + 11.0, (h - 14.0) / 2.0), arr_pm)
+
+        p.end()
+
+
+# ── Preserved / Shared Helper Controls ────────────────────────────────────────
+
+InteractiveLevelBar = DeckTrackSlider
+
+
+class BatteryRingWidget(QWidget):
+    """Compact circular arc gauge displaying battery percentage inside a glowing ring."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(40, 40)
+        self._battery = -1
+        self._connected = False
+        self._pal = SidebarPalette()
+
+    def update_state(self, battery: int, connected: bool, pal: SidebarPalette) -> None:
+        self._battery = battery
+        self._connected = connected
+        self._pal = pal
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(4.0, 4.0, self.width() - 8.0, self.height() - 8.0)
+
+        if not self._connected:
+            arc_col = QColor(self._pal.text_muted)
+        elif 0 <= self._battery <= 20:
+            arc_col = QColor(self._pal.error)
+        elif 0 <= self._battery <= 50:
+            arc_col = QColor(self._pal.warning)
+        else:
+            arc_col = QColor(self._pal.success if self._battery >= 80 else self._pal.accent)
+
+        track_col = QColor(self._pal.border)
+        track_col.setAlpha(170)
+        p.setPen(QPen(track_col, 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(rect, 0, 360 * 16)
+
+        pct = 100 if (self._connected and self._battery < 0) else max(0, min(100, self._battery))
+        if self._connected and pct > 0:
+            p.setPen(QPen(arc_col, 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(rect, 90 * 16, int(-(pct / 100.0) * 360 * 16))
+
+        txt = f"{self._battery}" if (self._connected and self._battery >= 0) else ("OK" if self._connected else "--")
+        font = QFont()
+        font.setPixelSize(11 if len(txt) <= 2 else 10)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(self._pal.text_primary if self._connected else self._pal.text_muted))
+        p.drawText(QRectF(0, 0, self.width(), self.height()), Qt.AlignmentFlag.AlignCenter, txt)
+        p.end()
+
+
+class PresetCurvePill(QFrame):
+    """Clickable EQ Preset pill painting a mini spline curve preview."""
+
+    clicked = Signal(object)
+
+    def __init__(self, preset, parent=None):
+        super().__init__(parent)
+        self.preset = preset
+        self._active = False
+        self._pal = SidebarPalette()
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("presetPill")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setToolTip(f"{preset.name} · Headroom trim: {preset.headroom_db:.1f} dB")
+        self.setMinimumHeight(46)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(10)
+
+        self._curve_lbl = QLabel()
+        self._curve_lbl.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(self._curve_lbl)
+
+        self._name_lbl = QLabel(preset.name)
+        lay.addWidget(self._name_lbl, stretch=1)
+
+        self._trim_lbl = QLabel(f"{preset.headroom_db:.1f} dB")
+        lay.addWidget(self._trim_lbl)
+        self._refresh()
+
+    def set_state(self, active: bool, pal: SidebarPalette) -> None:
+        self._active = active
+        self._pal = pal
+        self.setObjectName("presetPillActive" if active else "presetPill")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        col = self._pal.accent_text if self._active else self._pal.accent
+        pm = render_mini_eq_pixmap(self.preset.bands, width=66, height=20, accent_hex=col)
+        self._curve_lbl.setPixmap(pm)
+        txt_col = self._pal.accent_text if self._active else self._pal.text_primary
+        sub_col = self._pal.accent_text if self._active else self._pal.text_muted
+        self._name_lbl.setStyleSheet(
+            f"font-size: 12px; font-weight: 700; color: {txt_col}; background: transparent; border: none;"
+        )
+        self._trim_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 600; color: {sub_col}; background: transparent; border: none;"
+        )
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.preset)
+        super().mousePressEvent(event)
+
+
+class ActionDockContainer(QWidget):
+    """Transparent drop-aware layout container for drag-reordering Quick Settings pills/sliders."""
+
+    reordered = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -515,7 +641,7 @@ class ActionDockContainer(QFrame):
         dragged_id = bytes(event.mimeData().data(MIME_ACTION_REORDER)).decode("utf-8", errors="ignore")
         pos = event.position().toPoint()
         target = self.childAt(pos)
-        while target is not None and not hasattr(target, "action_id"):
+        while target is not None and not getattr(target, "action_id", ""):
             target = target.parentWidget()
         target_id = getattr(target, "action_id", "") if target is not None else ""
         if dragged_id and target_id and dragged_id != target_id:
@@ -523,16 +649,14 @@ class ActionDockContainer(QFrame):
         event.acceptProposedAction()
 
 
-class IconCustomizerSheet(QFrame):
-    """Inline visual drawer inside Sidebar to customize an action's icon, label, or visibility."""
+class IconCustomizerSheet(QWidget):
+    """Inline sub-page to customize a tile/slider's icon, title, subtitle, and visibility."""
 
-    saved = Signal(str, str, str, bool)   # (action_id, new_icon, new_label, hidden)
+    saved = Signal(str, str, str, str, bool)  # (action_id, new_icon, new_label, new_subtitle, hidden)
     cancelled = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setObjectName("cardFrame")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._action_id = ""
         self._selected_icon = "sparkles"
         self._hidden = False
@@ -540,31 +664,40 @@ class IconCustomizerSheet(QFrame):
         self._icon_btns: dict[str, QPushButton] = {}
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
 
         hdr = QHBoxLayout()
-        self._title = QLabel("CUSTOMIZE CONTROL")
-        self._title.setStyleSheet("font-size: 9px; font-weight: 700; letter-spacing: 1px;")
-        hdr.addWidget(self._title)
-        hdr.addStretch()
+        self._btn_back = QPushButton()
+        self._btn_back.setFixedSize(30, 30)
+        self._btn_back.setObjectName("circleIconBtn")
+        self._btn_back.clicked.connect(self.cancelled.emit)
+        hdr.addWidget(self._btn_back)
+
+        self._title = QLabel("Customize Control")
+        self._title.setStyleSheet("font-size: 12px; font-weight: 700;")
+        hdr.addWidget(self._title, stretch=1)
 
         self._btn_hide = QPushButton("Visible")
         self._btn_hide.setCheckable(True)
         self._btn_hide.toggled.connect(self._on_hide_toggled)
-        self._btn_hide.setFixedHeight(22)
+        self._btn_hide.setFixedHeight(26)
         hdr.addWidget(self._btn_hide)
         lay.addLayout(hdr)
 
         self._label_edit = QLineEdit()
-        self._label_edit.setPlaceholderText("Action label…")
+        self._label_edit.setPlaceholderText("Title (e.g. Focus Mode)…")
         lay.addWidget(self._label_edit)
 
+        self._subtitle_edit = QLineEdit()
+        self._subtitle_edit.setPlaceholderText("Subtitle (optional, e.g. ANC · 60%)…")
+        lay.addWidget(self._subtitle_edit)
+
         grid = QGridLayout()
-        grid.setSpacing(4)
+        grid.setSpacing(5)
         for idx, (icon_key, tip) in enumerate(ICON_CATALOG):
             b = QPushButton()
-            b.setFixedSize(32, 28)
+            b.setFixedSize(34, 30)
             b.setToolTip(tip)
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -574,7 +707,7 @@ class IconCustomizerSheet(QFrame):
         lay.addLayout(grid)
 
         btns = QHBoxLayout()
-        btns.setSpacing(6)
+        btns.setSpacing(8)
         btn_cancel = QPushButton("Cancel")
         btn_cancel.clicked.connect(self.cancelled.emit)
         btns.addWidget(btn_cancel)
@@ -583,7 +716,6 @@ class IconCustomizerSheet(QFrame):
         btn_save.clicked.connect(self._on_save)
         btns.addWidget(btn_save)
         lay.addLayout(btns)
-        self.setVisible(False)
 
     def _on_hide_toggled(self, checked: bool) -> None:
         self._hidden = checked
@@ -602,27 +734,22 @@ class IconCustomizerSheet(QFrame):
         self._selected_icon = resolve_icon_key(action.icon, action.id, action.label)
         self._hidden = bool(getattr(action, "hidden", False))
         self._label_edit.setText(action.label)
+        self._subtitle_edit.setText(getattr(action, "subtitle", "") or "")
         self._btn_hide.blockSignals(True)
         self._btn_hide.setChecked(self._hidden)
         self._btn_hide.setText("Hidden" if self._hidden else "Visible")
         self._btn_hide.blockSignals(False)
+        self._btn_back.setIcon(render_icon_pixmap("arrow_left", size=14, color_hex=pal.text_primary))
 
         for key, btn in self._icon_btns.items():
-            btn.setIcon(
-                render_icon_pixmap(key, size=16, color_hex=pal.text_primary)
-            )
+            btn.setIcon(render_icon_pixmap(key, size=16, color_hex=pal.text_primary))
             btn.setChecked(key == self._selected_icon)
 
-        self._title.setStyleSheet(
-            f"font-size: 9px; font-weight: 700; letter-spacing: 1px; color: {pal.accent};"
-        )
-        self.setVisible(True)
-
     def _on_save(self) -> None:
-        self.setVisible(False)
         self.saved.emit(
             self._action_id,
             self._selected_icon,
             self._label_edit.text().strip() or self._action_id,
+            self._subtitle_edit.text().strip(),
             self._hidden,
         )

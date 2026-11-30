@@ -75,7 +75,7 @@ def test_caelestia_palette_fallback_when_missing(tmp_path):
 
 def test_vector_icon_engine_and_mini_eq_curve(qapp):
     """Crisp QPainter vector icons and mini EQ curve thumbnails render cleanly."""
-    for key in ("anc", "ambient", "talkthru", "off", "bolt", "chat", "sliders", "health"):
+    for key in ("anc", "ambient", "talkthru", "off", "bolt", "chat", "sliders", "health", "battery", "arrow_right", "arrow_left"):
         pm = render_icon_pixmap(key, size=24, color_hex="#BAC3FF")
         assert pm.isNull() is False
         assert get_qicon(key).isNull() is False
@@ -92,7 +92,7 @@ def test_gui_tab_cli_flag():
 
 
 def test_sidebar_window_fancy_controls_and_customization(qapp, isolated_env, tmp_path):
-    """SidebarWindow renders icon-first controls, supports drag reorder & icon edits, and closes cleanly."""
+    """SidebarWindow renders as a compact Quick Settings deck with inline sub-pages & customization."""
     lua_path = tmp_path / "init.lua"
     ensure_default_lua_config(lua_path)
     engine = LuaEngine(script_path=lua_path)
@@ -100,16 +100,23 @@ def test_sidebar_window_fancy_controls_and_customization(qapp, isolated_env, tmp
     bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
     win = SidebarWindow(bridge, lua_engine=engine, daemon_mode=True)
 
-    assert "Safe" in win._safety_banner.text()
     assert len(win._action_widgets) == 3
     assert len(win._preset_buttons) == 3
-    assert win.width() == 356
-    assert win.height() == 470
+    assert win.width() == 350
+    assert win._stack.currentIndex() == win.PAGE_MAIN
 
-    # Exercise state update & battery ring
+    # Exercise state update & battery pill
     bridge.controller.connect()
     win._on_state_updated(bridge.controller.state)
     assert win._lbl_device.text() == "JBL Tune 770NC"
+    assert "%" in win._battery_pill._pct_lbl.text()
+
+    # Exercise inline sub-pages (Noise Control & EQ Curves)
+    win._switch_page(win.PAGE_NOISE)
+    assert win._stack.currentIndex() == win.PAGE_NOISE
+    win._switch_page(win.PAGE_EQ)
+    assert win._stack.currentIndex() == win.PAGE_EQ
+    win._switch_page(win.PAGE_MAIN)
 
     # Exercise interactive volume bar + toast + badge
     win._vol_bar.set_value(72)
@@ -123,11 +130,14 @@ def test_sidebar_window_fancy_controls_and_customization(qapp, isolated_env, tmp
     assert win._toast_banner.isHidden() is False
     assert "Focus Mode" in win._toast_lbl.text()
 
-    # Exercise Customize mode + icon change + drag reorder
+    # Exercise Customize mode + icon/subtitle change + drag reorder
     win._btn_customize.setChecked(True)
     assert win._customize_mode is True
-    win._on_icon_customized("focus_anc", "flame", "Deep Work", False)
-    assert any(a.icon == "flame" and a.label == "Deep Work" for a in win.lua_snapshot.actions)
+    win._on_icon_customized("focus_anc", "flame", "Deep Work", "ANC · 50%", False)
+    assert any(
+        a.icon == "flame" and a.label == "Deep Work" and a.subtitle == "ANC · 50%"
+        for a in win.lua_snapshot.actions
+    )
 
     win._on_actions_reordered("quick_chat", "focus_anc")
     assert win.lua_snapshot.actions[0].id == "quick_chat"

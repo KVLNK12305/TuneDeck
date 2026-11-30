@@ -126,9 +126,9 @@ def resolve_sidebar_palette(
     return pal
 
 
-def build_sidebar_stylesheet(pal: SidebarPalette, opacity: float = 0.95, rounding: int = 15) -> str:
-    """Build QSS stylesheet matching Caelestia / Hyprland system theme."""
-    alpha = max(128, min(255, int(opacity * 255)))
+def build_sidebar_stylesheet(pal: SidebarPalette, opacity: float = 0.96, rounding: int = 22) -> str:
+    """Build QSS stylesheet matching Caelestia / Hyprland Quick Settings deck."""
+    alpha = max(140, min(255, int(opacity * 255)))
     bg_rgba = f"rgba({int(pal.background[1:3], 16)}, {int(pal.background[3:5], 16)}, {int(pal.background[5:7], 16)}, {alpha})"
 
     return f"""
@@ -146,8 +146,8 @@ QWidget {{
 
 #cardFrame {{
     background-color: {pal.surface};
-    border: 1px solid {pal.border};
-    border-radius: {max(8, rounding - 3)}px;
+    border: none;
+    border-radius: {max(12, rounding - 6)}px;
 }}
 
 QScrollArea {{

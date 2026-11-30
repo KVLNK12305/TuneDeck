@@ -1,13 +1,13 @@
 """
-Hyprland / Wayland Tray Icon & Fancy Icon-First Popover for TuneDeck.
+Hyprland / Wayland Quick Settings Control Deck for TuneDeck.
 
-Design philosophy:
-- Simple daily controls (Noise Control, System Volume drag-bar, Lua Quick Actions,
-  and Mini-Curve EQ Presets) live inline with tactile painted vector icons & drag interactions.
-- Drag-to-reorder & inline Icon Customizer let you personalize controls live.
-- Complicated operations (10-band Graphic EQ curves, Battery Health analytics,
-  PipeWire Mixer) launch cleanly into dedicated windows when requested.
-- Syncs live with Caelestia's Material You palette and watches ~/.config/tunedeck/init.lua.
+Designed to feel like an integrated system Quick Settings deck anchored beside
+Caelestia's bottom-left tray — not an individual application window:
+- Top bar: [Battery % pill] + circular icon tools (Customize, Full EQ, Edit Lua, Reload)
+- Track sliders: Circular icon buttons + sleek filled grooves with white thumb knobs
+- 2-column Pill Tile Grid: Core split tiles (Noise Mode ->, EQ Curve ->) + Lua Quick Actions
+- Inline QStackedWidget sub-pages (Noise Control modes, Mini-Curve EQ Presets, Icon Customizer)
+- Deep links complicated multi-band 10-slider EQ & Battery Health into full TuneDeck app
 """
 
 from __future__ import annotations
@@ -17,20 +17,22 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from typing import Optional
 
 from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeyEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
+    QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -50,10 +52,10 @@ from ..caelestia_theme import (
 from ..icons import get_qicon, render_icon_pixmap, render_mini_eq_icon, resolve_icon_key
 from ..widgets.fancy_controls import (
     ActionDockContainer,
-    BatteryRingWidget,
-    DraggableActionTile,
+    BatteryPillButton,
+    DeckPillTile,
+    DeckTrackSlider,
     IconCustomizerSheet,
-    InteractiveLevelBar,
     PresetCurvePill,
 )
 from ..widgets.noise_control import NoiseControlWidget
@@ -82,13 +84,11 @@ def create_dynamic_tray_icon(
     else:
         ring_color = QColor(accent_hex)
 
-    # Background track circle
     track_pen = QPen(QColor(255, 255, 255, 42), 5.0)
     track_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     p.setPen(track_pen)
     p.drawArc(6, 6, size - 12, size - 12, 0, 360 * 16)
 
-    # Live battery arc
     pct = 100 if (connected and battery < 0) else max(0, min(100, battery))
     if connected and pct > 0:
         arc_pen = QPen(ring_color, 5.5)
@@ -96,7 +96,6 @@ def create_dynamic_tray_icon(
         p.setPen(arc_pen)
         p.drawArc(6, 6, size - 12, size - 12, 90 * 16, int(-(pct / 100.0) * 360 * 16))
 
-    # Minimalist headphone glyph
     glyph_color = QColor("#FFFFFF") if connected else QColor("#9AA0B2")
     glyph_pen = QPen(glyph_color, 4.0)
     glyph_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -106,7 +105,6 @@ def create_dynamic_tray_icon(
     p.drawRoundedRect(15, 31, 7, 13, 3, 3)
     p.drawRoundedRect(42, 31, 7, 13, 3, 3)
 
-    # Small ANC / Ambient dot
     if connected and noise_mode != NoiseMode.OFF:
         dot_color = QColor("#00E5FF") if noise_mode == NoiseMode.ANC else QColor("#00E676")
         p.setPen(Qt.PenStyle.NoPen)
@@ -139,9 +137,14 @@ def _read_pipewire_volume() -> tuple[Optional[int], bool]:
 
 
 class SidebarWindow(QMainWindow):
-    """System-tray icon + tactile Lua-customizable popover for Hyprland / Caelestia."""
+    """System-tray Quick Settings Deck anchored seamlessly beside Caelestia's panel."""
 
     _lua_ui_cmd = Signal(str)
+
+    PAGE_MAIN = 0
+    PAGE_NOISE = 1
+    PAGE_EQ = 2
+    PAGE_CUSTOMIZE = 3
 
     def __init__(
         self,
@@ -163,7 +166,6 @@ class SidebarWindow(QMainWindow):
 
         self._was_connected = False
         self._last_battery = -1
-        self._last_scheme_name = self.palette.scheme_name
         self._customize_mode = False
         self._active_preset_id: Optional[str] = None
         self._tray_accent_override: Optional[str] = None
@@ -174,6 +176,8 @@ class SidebarWindow(QMainWindow):
         self._preset_buttons: list[PresetCurvePill] = []
         self.tray_icon: Optional[QSystemTrayIcon] = None
         self._tray_menu: Optional[QMenu] = None
+        self._tile_noise: Optional[DeckPillTile] = None
+        self._tile_eq: Optional[DeckPillTile] = None
 
         self.setObjectName("tunedeck-sidebar")
         self.setWindowTitle("TuneDeck Sidebar")
@@ -193,7 +197,7 @@ class SidebarWindow(QMainWindow):
 
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(lambda: self._toast_banner.setVisible(False))
+        self._toast_timer.timeout.connect(self._hide_toast)
 
         self._hotplug_timer = QTimer(self)
         self._hotplug_timer.timeout.connect(self._on_hotplug_tick)
@@ -202,12 +206,12 @@ class SidebarWindow(QMainWindow):
 
     # ── UI Construction ──────────────────────────────────────────────────────
 
-    def _make_hdr_icon_btn(self, icon_key: str, tip: str, checkable: bool = False) -> QPushButton:
+    def _make_circle_btn(self, icon_key: str, tip: str, checkable: bool = False) -> QPushButton:
         btn = QPushButton()
         btn.setToolTip(tip)
         btn.setCheckable(checkable)
-        btn.setFixedSize(28, 28)
-        btn.setObjectName("hdrIconBtn")
+        btn.setFixedSize(34, 34)
+        btn.setObjectName("circleIconBtn")
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setProperty("iconKey", icon_key)
         return btn
@@ -219,202 +223,204 @@ class SidebarWindow(QMainWindow):
         self.setCentralWidget(self._root)
 
         outer = QVBoxLayout(self._root)
-        outer.setContentsMargins(14, 12, 14, 10)
-        outer.setSpacing(8)
+        outer.setContentsMargins(16, 15, 16, 16)
+        outer.setSpacing(12)
 
-        # ── Header: Battery Ring + Device + Badge + Customize/Reload/Close ──
-        hdr = QHBoxLayout()
-        hdr.setSpacing(8)
+        # ── Top Utility Row: [Battery Pill]  ...  [Customize] [Full EQ] [Lua] [Reload] ──
+        top_row = QHBoxLayout()
+        top_row.setSpacing(7)
 
-        self._battery_ring = BatteryRingWidget()
-        hdr.addWidget(self._battery_ring)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
-        self._lbl_device = QLabel("JBL Headset")
-        self._lbl_device.setStyleSheet("font-size: 13px; font-weight: 700;")
-        self._lbl_subtitle = QLabel("Scanning Bluetooth…")
-        self._lbl_subtitle.setStyleSheet("font-size: 10px;")
-        title_col.addWidget(self._lbl_device)
-        title_col.addWidget(self._lbl_subtitle)
-        hdr.addLayout(title_col, stretch=1)
+        self._battery_pill = BatteryPillButton()
+        self._battery_pill.clicked.connect(lambda: self._open_full_gui(tab="health"))
+        top_row.addWidget(self._battery_pill)
 
         self._lbl_lua_badge = QLabel("")
         self._lbl_lua_badge.setVisible(False)
-        hdr.addWidget(self._lbl_lua_badge)
+        top_row.addWidget(self._lbl_lua_badge)
 
-        self._btn_customize = self._make_hdr_icon_btn(
-            "customize", "Customize: drag to reorder or click icons to change", checkable=True
+        top_row.addStretch()
+
+        self._btn_customize = self._make_circle_btn(
+            "customize", "Customize Deck: drag tiles to reorder or click to edit icons", checkable=True
         )
         self._btn_customize.toggled.connect(self._on_customize_toggled)
-        hdr.addWidget(self._btn_customize)
+        top_row.addWidget(self._btn_customize)
 
-        self._btn_reload = self._make_hdr_icon_btn("refresh", "Reload init.lua & Caelestia theme")
+        self._btn_full_eq = self._make_circle_btn(
+            "sliders", "Open Full TuneDeck App (10-Band EQ & Health)"
+        )
+        self._btn_full_eq.clicked.connect(lambda: self._open_full_gui(tab="eq"))
+        top_row.addWidget(self._btn_full_eq)
+
+        self._btn_lua = self._make_circle_btn("lua", "Edit ~/.config/tunedeck/init.lua")
+        self._btn_lua.clicked.connect(self._open_lua_config)
+        top_row.addWidget(self._btn_lua)
+
+        self._btn_reload = self._make_circle_btn("refresh", "Reload init.lua & Caelestia palette")
         self._btn_reload.clicked.connect(self.reload_lua)
-        hdr.addWidget(self._btn_reload)
+        top_row.addWidget(self._btn_reload)
 
-        self._btn_close = self._make_hdr_icon_btn("close", "Hide to bottom-left tray (SUPER+J)")
-        self._btn_close.clicked.connect(self._on_close_clicked)
-        hdr.addWidget(self._btn_close)
+        outer.addLayout(top_row)
 
-        outer.addLayout(hdr)
+        # Compatibility status labels (kept light for inline drawers / tooltips)
+        self._lbl_device = QLabel("JBL Headset")
+        self._lbl_device.setVisible(False)
+        self._safety_banner = QLabel("Hardware Safe Mode")
+        self._safety_banner.setVisible(False)
 
-        # Thin Hardware Safety Strip
-        self._safety_banner = QLabel()
-        self._safety_banner.setWordWrap(False)
-        outer.addWidget(self._safety_banner)
-
-        # Inline Customize Mode Banner (hidden normally)
-        self._customize_bar = QFrame()
-        self._customize_bar.setObjectName("cardFrame")
-        self._customize_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        cb_lay = QHBoxLayout(self._customize_bar)
-        cb_lay.setContentsMargins(9, 5, 9, 5)
-        cb_lay.setSpacing(6)
-        cb_lbl = QLabel("Drag ⋮⋮ to reorder · Click any control to customize icon")
-        cb_lbl.setStyleSheet("font-size: 9px; font-weight: 600;")
-        cb_lay.addWidget(cb_lbl, stretch=1)
-        self._btn_reset_ui = QPushButton("Reset")
-        self._btn_reset_ui.setFixedHeight(20)
-        self._btn_reset_ui.clicked.connect(self._reset_ui_customizations)
-        cb_lay.addWidget(self._btn_reset_ui)
-        self._customize_bar.setVisible(False)
-        outer.addWidget(self._customize_bar)
-
-        # Inline Toast Feedback Banner (from Lua api.toast or preset switches)
+        # Inline Toast Pill (shows briefly only when Lua emits toast or preset changes)
         self._toast_banner = QFrame()
         self._toast_banner.setObjectName("toastBanner")
         self._toast_banner.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         tb_lay = QHBoxLayout(self._toast_banner)
-        tb_lay.setContentsMargins(10, 5, 10, 5)
+        tb_lay.setContentsMargins(12, 5, 12, 5)
         self._toast_lbl = QLabel("")
-        self._toast_lbl.setStyleSheet("font-size: 10px; font-weight: 600;")
+        self._toast_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
         tb_lay.addWidget(self._toast_lbl)
         self._toast_banner.setVisible(False)
         outer.addWidget(self._toast_banner)
 
-        # Inline Icon & Label Customizer Sheet (opens on tile/slider click in Customize Mode)
-        self._icon_sheet = IconCustomizerSheet()
-        self._icon_sheet.saved.connect(self._on_icon_customized)
-        outer.addWidget(self._icon_sheet)
+        # ── Inline Multi-Page Deck Stack ─────────────────────────────────────
+        self._stack = QStackedWidget()
+        outer.addWidget(self._stack)
 
-        # ── Scrollable Body ──────────────────────────────────────────────────
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        body = QWidget()
-        self._body_layout = QVBoxLayout(body)
-        self._body_layout.setContentsMargins(0, 0, 2, 0)
-        self._body_layout.setSpacing(9)
-        scroll.setWidget(body)
-        outer.addWidget(scroll, stretch=1)
+        # Page 0: Main Quick Settings Deck
+        self._page_main = QWidget()
+        main_lay = QVBoxLayout(self._page_main)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(10)
 
-        # 1. Noise Control (vector icon chips + live plain-English hints)
-        self._noise_widget = NoiseControlWidget()
-        self._noise_widget.mode_changed.connect(self._on_noise_selected)
-        self._body_layout.addWidget(self._noise_widget)
+        # Customize mode helper strip (hidden normally)
+        self._customize_bar = QHBoxLayout()
+        self._customize_bar_frame = QFrame()
+        self._customize_bar_frame.setObjectName("deckUtilityPill")
+        cb_lay = QHBoxLayout(self._customize_bar_frame)
+        cb_lay.setContentsMargins(10, 4, 8, 4)
+        cb_lay.setSpacing(6)
+        cb_lbl = QLabel("Drag tiles · Click to edit")
+        cb_lbl.setStyleSheet("font-size: 10px; font-weight: 600;")
+        cb_lay.addWidget(cb_lbl, stretch=1)
 
-        # 2. Fancy Interactive System Volume Bar (drag, click, scroll wheel, mute icon)
-        self._vol_bar = InteractiveLevelBar(
-            label="System Volume",
+        if shutil.which("pwvucontrol"):
+            btn_mixer = QPushButton("Mixer")
+            btn_mixer.setFixedHeight(22)
+            btn_mixer.clicked.connect(lambda: subprocess.Popen(["pwvucontrol"], start_new_session=True))
+            cb_lay.addWidget(btn_mixer)
+
+        btn_log = QPushButton("Log")
+        btn_log.setCheckable(True)
+        btn_log.setFixedHeight(22)
+        btn_log.toggled.connect(self._on_toggle_log)
+        cb_lay.addWidget(btn_log)
+
+        btn_reset = QPushButton("Reset")
+        btn_reset.setFixedHeight(22)
+        btn_reset.clicked.connect(self._reset_ui_customizations)
+        cb_lay.addWidget(btn_reset)
+        self._customize_bar_frame.setVisible(False)
+        main_lay.addWidget(self._customize_bar_frame)
+
+        # Drag-and-drop container holding sliders + 2-column pill grid
+        self._dock = ActionDockContainer()
+        self._dock.reordered.connect(self._on_actions_reordered)
+        self._dock_lay = QVBoxLayout(self._dock)
+        self._dock_lay.setContentsMargins(0, 0, 0, 0)
+        self._dock_lay.setSpacing(10)
+
+        # Primary PipeWire volume slider
+        self._vol_bar = DeckTrackSlider(
+            label="Volume",
             icon="volume",
             min_val=0,
             max_val=100,
             value=60,
             unit="%",
         )
-        self._vol_bar.setToolTip("Drag or scroll to adjust volume · Click speaker icon to mute")
         self._vol_bar.value_changed.connect(self._on_volume_changed)
         self._vol_bar.value_committed.connect(self._on_volume_committed)
         self._vol_bar.icon_clicked.connect(self._on_toggle_mute)
-        self._body_layout.addWidget(self._vol_bar)
+        self._dock_lay.addWidget(self._vol_bar)
 
-        # 3. Drag-and-Drop Reorderable Lua Quick Controls Container
-        self._lua_actions_card = ActionDockContainer()
-        self._lua_actions_card.setObjectName("cardFrame")
-        self._lua_actions_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self._lua_actions_card.reordered.connect(self._on_actions_reordered)
-        self._lua_actions_layout = QVBoxLayout(self._lua_actions_card)
-        self._lua_actions_layout.setContentsMargins(11, 9, 11, 9)
-        self._lua_actions_layout.setSpacing(7)
-        self._body_layout.addWidget(self._lua_actions_card)
+        # Lua sliders container (placed right under System Volume, matching screenshot!)
+        self._lua_sliders_box = QVBoxLayout()
+        self._lua_sliders_box.setSpacing(10)
+        self._dock_lay.addLayout(self._lua_sliders_box)
 
-        # 4. EQ Presets Strip (each pill paints a mini spline response curve)
-        self._lua_presets_card = QFrame()
-        self._lua_presets_card.setObjectName("cardFrame")
-        self._lua_presets_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self._lua_presets_layout = QVBoxLayout(self._lua_presets_card)
-        self._lua_presets_layout.setContentsMargins(11, 9, 11, 9)
-        self._lua_presets_layout.setSpacing(7)
-        self._body_layout.addWidget(self._lua_presets_card)
+        # 2-Column Pill Tile Grid (Noise -> + EQ -> + Lua Quick Actions!)
+        self._tile_grid = QGridLayout()
+        self._tile_grid.setSpacing(10)
+        self._dock_lay.addLayout(self._tile_grid)
 
-        # 5. Collapsible Lua Activity Log Drawer (hidden by default)
+        main_lay.addWidget(self._dock)
+
         self._log_box = QPlainTextEdit()
         self._log_box.setReadOnly(True)
-        self._log_box.setMaximumHeight(82)
-        self._log_box.setStyleSheet("font-size: 9px; border-radius: 8px; padding: 6px;")
+        self._log_box.setMaximumHeight(76)
+        self._log_box.setStyleSheet("font-size: 9px; border-radius: 10px; padding: 6px;")
         self._log_box.setVisible(False)
-        self._body_layout.addWidget(self._log_box)
-        self._body_layout.addStretch()
+        main_lay.addWidget(self._log_box)
+        self._stack.addWidget(self._page_main)
 
-        # ── Complicated Ops & Tool Dock Footer ───────────────────────────────
-        footer = QHBoxLayout()
-        footer.setSpacing(5)
-        self._footer_buttons: list[QPushButton] = []
+        # Page 1: Noise Control Drawer (opens cleanly when clicking `->` on Noise tile)
+        self._page_noise = QWidget()
+        noise_lay = QVBoxLayout(self._page_noise)
+        noise_lay.setContentsMargins(0, 0, 0, 0)
+        noise_lay.setSpacing(10)
+        self._btn_noise_back = self._add_subpage_header(noise_lay, "Noise Control")
+        self._noise_widget = NoiseControlWidget()
+        self._noise_widget.mode_changed.connect(self._on_noise_selected)
+        noise_lay.addWidget(self._noise_widget)
+        self._lbl_noise_device = QLabel("")
+        self._lbl_noise_device.setStyleSheet("font-size: 10px; padding-left: 4px;")
+        noise_lay.addWidget(self._lbl_noise_device)
+        self._stack.addWidget(self._page_noise)
 
-        self._btn_eq = self._make_footer_btn(
-            "sliders", "Full EQ", "Open 10-band Graphic EQ editor in full app",
-            lambda: self._open_full_gui(tab="eq"),
-        )
-        footer.addWidget(self._btn_eq)
+        # Page 2: EQ Curves Drawer (opens cleanly when clicking `->` on EQ tile)
+        self._page_eq = QWidget()
+        eq_lay = QVBoxLayout(self._page_eq)
+        eq_lay.setContentsMargins(0, 0, 0, 0)
+        eq_lay.setSpacing(10)
+        btn_open_10band = QPushButton("10-Band App ↗")
+        btn_open_10band.setFixedHeight(28)
+        btn_open_10band.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_open_10band.clicked.connect(lambda: self._open_full_gui(tab="eq"))
+        self._btn_eq_back = self._add_subpage_header(eq_lay, "Sound Profile", trailing_widget=btn_open_10band)
+        self._lua_presets_layout = QVBoxLayout()
+        self._lua_presets_layout.setSpacing(7)
+        eq_lay.addLayout(self._lua_presets_layout)
+        self._stack.addWidget(self._page_eq)
 
-        self._btn_health = self._make_footer_btn(
-            "health", "Health", "Open Battery Health retention analytics in full app",
-            lambda: self._open_full_gui(tab="health"),
-        )
-        footer.addWidget(self._btn_health)
+        # Page 3: Inline Icon & Tile Customizer
+        self._icon_sheet = IconCustomizerSheet()
+        self._icon_sheet.saved.connect(self._on_icon_customized)
+        self._icon_sheet.cancelled.connect(lambda: self._switch_page(self.PAGE_MAIN))
+        self._stack.addWidget(self._icon_sheet)
 
-        if shutil.which("pwvucontrol"):
-            self._btn_mixer = self._make_footer_btn(
-                "mixer", "Mixer", "Open PipeWire volume mixer (pwvucontrol)",
-                lambda: subprocess.Popen(["pwvucontrol"], start_new_session=True),
-            )
-            footer.addWidget(self._btn_mixer)
-
-        self._btn_lua = self._make_footer_btn(
-            "lua", "Lua", "Edit ~/.config/tunedeck/init.lua",
-            self._open_lua_config,
-        )
-        footer.addWidget(self._btn_lua)
-
-        self._btn_log = self._make_footer_btn(
-            "log", "", "Show/hide Lua activity log", None, checkable=True,
-        )
-        self._btn_log.setFixedWidth(30)
-        self._btn_log.toggled.connect(self._log_box.setVisible)
-        footer.addWidget(self._btn_log)
-
-        outer.addLayout(footer)
         self._update_safety_banner()
 
-    def _make_footer_btn(
+    def _add_subpage_header(
         self,
-        icon_key: str,
-        label: str,
-        tip: str,
-        slot,
-        checkable: bool = False,
+        parent_layout: QVBoxLayout,
+        title: str,
+        trailing_widget: Optional[QWidget] = None,
     ) -> QPushButton:
-        btn = QPushButton(label)
-        btn.setToolTip(tip)
-        btn.setCheckable(checkable)
-        btn.setObjectName("footerBtn")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setProperty("iconKey", icon_key)
-        if slot is not None:
-            btn.clicked.connect(slot)
-        self._footer_buttons.append(btn)
-        return btn
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        back_btn = self._make_circle_btn("arrow_left", "Back to deck")
+        back_btn.setFixedSize(30, 30)
+        back_btn.clicked.connect(lambda: self._switch_page(self.PAGE_MAIN))
+        hdr.addWidget(back_btn)
+        lbl = QLabel(title)
+        lbl.setStyleSheet("font-size: 13px; font-weight: 700;")
+        hdr.addWidget(lbl, stretch=1)
+        if trailing_widget is not None:
+            hdr.addWidget(trailing_widget)
+        parent_layout.addLayout(hdr)
+        return back_btn
+
+    def _switch_page(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        self._fit_deck_geometry()
 
     # ── Watchers ─────────────────────────────────────────────────────────────
 
@@ -440,7 +446,7 @@ class SidebarWindow(QMainWindow):
             self._watcher.addPath(path)
         self._reload_debounce.start()
 
-    # ── System Tray Icon & Visual Context Menu ───────────────────────────────
+    # ── Tray Icon & Context Menu ─────────────────────────────────────────────
 
     def _setup_tray(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -448,7 +454,7 @@ class SidebarWindow(QMainWindow):
             return
         icon = create_dynamic_tray_icon(accent_hex=self._tray_accent_override or self.palette.accent)
         self.tray_icon = QSystemTrayIcon(icon, self)
-        self.tray_icon.setToolTip("TuneDeck — JBL Headset Controller")
+        self.tray_icon.setToolTip("TuneDeck — JBL Quick Deck")
         self.tray_icon.activated.connect(self._on_tray_activated)
         self._rebuild_tray_menu()
         self.tray_icon.show()
@@ -489,7 +495,7 @@ class SidebarWindow(QMainWindow):
         hdr_act.setEnabled(False)
         menu.addAction(hdr_act)
 
-        open_sb = QAction(get_qicon("sparkles", 18, self.palette.accent), "Open Control Popover", menu)
+        open_sb = QAction(get_qicon("sparkles", 18, self.palette.accent), "Toggle Quick Deck", menu)
         open_sb.triggered.connect(self.toggle_sidebar)
         menu.addAction(open_sb)
         menu.addSeparator()
@@ -524,7 +530,7 @@ class SidebarWindow(QMainWindow):
                 act_menu.addAction(qact)
 
         if self.lua_snapshot.presets:
-            pre_menu = menu.addMenu(get_qicon("sliders", 18, self.palette.text_primary), "EQ Presets")
+            pre_menu = menu.addMenu(get_qicon("sliders", 18, self.palette.text_primary), "EQ Curves")
             for p in self.lua_snapshot.presets:
                 qp = QAction(render_mini_eq_icon(p.bands, self.palette.accent), p.name, pre_menu)
                 qp.triggered.connect(lambda _=False, pr=p: self._apply_lua_preset(pr))
@@ -556,7 +562,7 @@ class SidebarWindow(QMainWindow):
         ):
             self.toggle_sidebar()
 
-    # ── Dynamic Lua Cards & Customization ────────────────────────────────────
+    # ── Dynamic Deck Grid & Preset Drawer ────────────────────────────────────
 
     def _clear_layout(self, layout) -> None:
         while layout.count():
@@ -567,101 +573,159 @@ class SidebarWindow(QMainWindow):
                 self._clear_layout(item.layout())
 
     def _rebuild_lua_cards(self) -> None:
-        self._clear_layout(self._lua_actions_layout)
+        self._clear_layout(self._lua_sliders_box)
+        self._clear_layout(self._tile_grid)
         self._clear_layout(self._lua_presets_layout)
         self._action_widgets.clear()
         self._preset_buttons.clear()
-
-        # Quick Actions Header
-        act_hdr = QHBoxLayout()
-        hdr_lbl = QLabel("QUICK CONTROLS")
-        hdr_lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: 700; color: {self.palette.text_muted}; letter-spacing: 1px;"
-        )
-        act_hdr.addWidget(hdr_lbl)
-        act_hdr.addStretch()
-        self._lua_actions_layout.addLayout(act_hdr)
+        self._tile_noise = None
+        self._tile_eq = None
 
         visible_actions = [
             a for a in self.lua_snapshot.actions
             if not a.hidden or self._customize_mode
         ]
 
+        # 1. Lua sliders right below System Volume (GNOME slider stack)
+        sliders = [a for a in visible_actions if a.kind == "slider"]
+        for act in sliders:
+            init_v = int(act.default) if act.default is not None else act.min_val
+            bar = DeckTrackSlider(
+                label=act.label,
+                icon=act.icon or "sliders",
+                min_val=act.min_val,
+                max_val=act.max_val,
+                value=init_v,
+                unit=act.unit,
+                action_id=act.id,
+            )
+            bar.set_palette(self.palette)
+            bar.set_customize_mode(self._customize_mode)
+            bar.value_committed.connect(lambda v, aid=act.id: self._trigger_lua_action(aid, value=v))
+            bar.customize_clicked.connect(lambda aid=act.id: self._open_icon_customizer(aid))
+            self._lua_sliders_box.addWidget(bar)
+            self._action_widgets.append(bar)
+
+        # 2. 2-Column Pill Grid: Core split tiles + Lua quick actions
+        state = self.bridge.controller.state
+        tiles_to_place: list[QWidget] = []
+
+        has_any_noise = (
+            state.profile.has_anc or state.profile.has_ambient_aware or state.profile.has_talkthru
+        )
+        if has_any_noise:
+            noise_icon = {
+                NoiseMode.ANC: "anc",
+                NoiseMode.AMBIENT_AWARE: "ambient",
+                NoiseMode.TALKTHRU: "talkthru",
+                NoiseMode.OFF: "off",
+            }.get(state.noise_mode, "anc")
+            self._tile_noise = DeckPillTile(
+                action_id="__core_noise",
+                label="Noise Mode",
+                subtitle=state.noise_mode_name,
+                icon=noise_icon,
+                kind="button",
+                checked=(state.noise_mode != NoiseMode.OFF),
+                expandable=True,
+                customizable=False,
+                pal=self.palette,
+            )
+            self._tile_noise.primary_clicked.connect(lambda *_: self._cycle_core_noise())
+            self._tile_noise.arrow_clicked.connect(lambda *_: self._switch_page(self.PAGE_NOISE))
+            tiles_to_place.append(self._tile_noise)
+
+        if self.lua_snapshot.presets:
+            active_name = next(
+                (p.name for p in self.lua_snapshot.presets if p.id == self._active_preset_id),
+                state.eq_preset_name or "Custom",
+            )
+            self._tile_eq = DeckPillTile(
+                action_id="__core_eq",
+                label="Sound Profile",
+                subtitle=active_name,
+                icon="sliders",
+                kind="button",
+                checked=(self._active_preset_id is not None),
+                expandable=True,
+                customizable=False,
+                pal=self.palette,
+            )
+            self._tile_eq.primary_clicked.connect(lambda *_: self._cycle_eq_preset())
+            self._tile_eq.arrow_clicked.connect(lambda *_: self._switch_page(self.PAGE_EQ))
+            tiles_to_place.append(self._tile_eq)
+
+        # Append Lua quick action pills
         if not self.lua_snapshot.ok:
             err = QLabel(f"Lua error: {self.lua_snapshot.error}")
             err.setWordWrap(True)
             err.setStyleSheet(f"color: {self.palette.error}; font-size: 10px;")
-            self._lua_actions_layout.addWidget(err)
-        elif not visible_actions:
-            hint = QLabel("Click Edit to restore controls or add actions in init.lua")
-            hint.setStyleSheet(f"color: {self.palette.text_muted}; font-size: 10px;")
-            self._lua_actions_layout.addWidget(hint)
+            self._lua_sliders_box.addWidget(err)
         else:
-            tiles = [a for a in visible_actions if a.kind != "slider"]
-            sliders = [a for a in visible_actions if a.kind == "slider"]
-
-            if tiles:
-                row = QHBoxLayout()
-                row.setSpacing(6)
-                for idx, act in enumerate(tiles):
-                    if idx > 0 and idx % 3 == 0:
-                        self._lua_actions_layout.addLayout(row)
-                        row = QHBoxLayout()
-                        row.setSpacing(6)
-                    checked = self._action_states.get(act.id, bool(act.default))
-                    tile = DraggableActionTile(act, self.palette, checked=checked)
-                    tile.set_customize_mode(self._customize_mode)
-                    tile.triggered.connect(self._on_action_tile_triggered)
-                    tile.customize_requested.connect(self._open_icon_customizer)
-                    row.addWidget(tile, stretch=1)
-                    self._action_widgets.append(tile)
-                self._lua_actions_layout.addLayout(row)
-
-            for act in sliders:
-                init_v = int(act.default) if act.default is not None else act.min_val
-                bar = InteractiveLevelBar(
-                    label=act.label,
-                    icon=act.icon or "sliders",
-                    min_val=act.min_val,
-                    max_val=act.max_val,
-                    value=init_v,
-                    unit=act.unit,
+            for act in visible_actions:
+                if act.kind == "slider":
+                    continue
+                checked = self._action_states.get(act.id, bool(act.default))
+                tile = DeckPillTile(
                     action_id=act.id,
+                    label=act.label,
+                    subtitle=act.subtitle,
+                    icon=act.icon or "sparkles",
+                    kind=act.kind,
+                    checked=checked,
+                    expandable=False,
+                    customizable=True,
+                    pal=self.palette,
                 )
-                bar.set_palette(self.palette)
-                bar.set_customize_mode(self._customize_mode)
-                bar.setToolTip(act.description or act.label)
-                bar.value_committed.connect(lambda v, aid=act.id: self._trigger_lua_action(aid, value=v))
-                bar.customize_clicked.connect(lambda aid=act.id: self._open_icon_customizer(aid))
-                self._lua_actions_layout.addWidget(bar)
-                self._action_widgets.append(bar)
+                tile.setToolTip(act.description or act.label)
+                tile.set_customize_mode(self._customize_mode)
+                tile.primary_clicked.connect(self._on_action_tile_triggered)
+                tile.customize_requested.connect(self._open_icon_customizer)
+                tiles_to_place.append(tile)
+                self._action_widgets.append(tile)
 
-        # EQ Presets Strip (mini curves!)
+        for idx, widget in enumerate(tiles_to_place):
+            self._tile_grid.addWidget(widget, idx // 2, idx % 2)
+
+        # 3. Populate EQ Presets Sub-Page
         if not self.lua_snapshot.presets:
-            self._lua_presets_card.setVisible(False)
+            hint = QLabel("No presets in ~/.config/tunedeck/init.lua")
+            hint.setStyleSheet(f"color: {self.palette.text_muted}; font-size: 11px;")
+            self._lua_presets_layout.addWidget(hint)
+        else:
+            for pre in self.lua_snapshot.presets:
+                pill = PresetCurvePill(pre)
+                pill.set_state(pre.id == self._active_preset_id, self.palette)
+                pill.clicked.connect(self._apply_lua_preset)
+                self._lua_presets_layout.addWidget(pill)
+                self._preset_buttons.append(pill)
+
+        self._fit_deck_geometry()
+
+    def _cycle_core_noise(self) -> None:
+        state = self.bridge.controller.state
+        prof = state.profile
+        modes = [
+            m for m, cap in (
+                (NoiseMode.ANC, prof.has_anc),
+                (NoiseMode.AMBIENT_AWARE, prof.has_ambient_aware),
+                (NoiseMode.TALKTHRU, prof.has_talkthru),
+                (NoiseMode.OFF, True),
+            ) if cap
+        ]
+        if not modes:
             return
+        idx = modes.index(state.noise_mode) if state.noise_mode in modes else -1
+        nxt = modes[(idx + 1) % len(modes)]
+        self._on_noise_selected(nxt)
 
-        self._lua_presets_card.setVisible(True)
-        pre_hdr = QHBoxLayout()
-        pre_lbl = QLabel("EQ CURVES")
-        pre_lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: 700; color: {self.palette.text_muted}; letter-spacing: 1px;"
-        )
-        pre_hdr.addWidget(pre_lbl)
-        pre_hint = QLabel("· Click to apply · Full EQ below for 10 bands")
-        pre_hint.setStyleSheet(f"font-size: 9px; color: {self.palette.text_secondary};")
-        pre_hdr.addWidget(pre_hint, stretch=1)
-        self._lua_presets_layout.addLayout(pre_hdr)
-
-        strip = QHBoxLayout()
-        strip.setSpacing(6)
-        for pre in self.lua_snapshot.presets:
-            pill = PresetCurvePill(pre)
-            pill.set_state(pre.id == self._active_preset_id, self.palette)
-            pill.clicked.connect(self._apply_lua_preset)
-            strip.addWidget(pill, stretch=1)
-            self._preset_buttons.append(pill)
-        self._lua_presets_layout.addLayout(strip)
+    def _cycle_eq_preset(self) -> None:
+        presets = self.lua_snapshot.presets
+        if not presets:
+            return
+        ids = [p.id for p in presets]
+        idx = ids.index(self._active_preset_id) if self._active_preset_id in ids else -1
+        self._apply_lua_preset(presets[(idx + 1) % len(presets)])
 
     def _on_action_tile_triggered(self, action_id: str, value) -> None:
         if value is not None:
@@ -670,22 +734,34 @@ class SidebarWindow(QMainWindow):
 
     def _on_customize_toggled(self, checked: bool) -> None:
         self._customize_mode = checked
-        self._customize_bar.setVisible(checked)
-        self._lua_actions_card.set_customize_mode(checked)
-        if not checked:
-            self._icon_sheet.setVisible(False)
+        self._customize_bar_frame.setVisible(checked)
+        self._dock.set_customize_mode(checked)
+        self._vol_bar.set_customize_mode(False)  # Core volume stays fixed at top
+        if checked:
+            self._switch_page(self.PAGE_MAIN)
+        self._refresh_tool_icons()
         self._rebuild_lua_cards()
+
+    def _on_toggle_log(self, checked: bool) -> None:
+        self._log_box.setVisible(checked)
+        self._fit_deck_geometry()
 
     def _open_icon_customizer(self, action_id: str) -> None:
         for act in self.lua_snapshot.actions:
             if act.id == action_id:
                 self._icon_sheet.open_for(act, self.palette)
+                self._switch_page(self.PAGE_CUSTOMIZE)
                 break
 
-    def _on_icon_customized(self, action_id: str, icon: str, label: str, hidden: bool) -> None:
-        self.lua.update_ui_override(action_id=action_id, icon=icon, label=label, hidden=hidden)
+    def _on_icon_customized(
+        self, action_id: str, icon: str, label: str, subtitle: str, hidden: bool
+    ) -> None:
+        self.lua.update_ui_override(
+            action_id=action_id, icon=icon, label=label, subtitle=subtitle, hidden=hidden
+        )
         self.reload_lua()
-        self._show_toast(f"Updated '{label}'", "Saved icon & label")
+        self._switch_page(self.PAGE_MAIN)
+        self._show_toast(f"Saved '{label}'", "Updated")
 
     def _on_actions_reordered(self, dragged_id: str, target_id: str) -> None:
         order = [a.id for a in self.lua_snapshot.actions]
@@ -699,86 +775,96 @@ class SidebarWindow(QMainWindow):
     def _reset_ui_customizations(self) -> None:
         self.lua.update_ui_override(reset=True)
         self.reload_lua()
-        self._show_toast("Layout Reset", "Restored defaults from init.lua")
+        self._show_toast("Deck Reset", "Defaults restored")
 
     # ── Theme Sync ───────────────────────────────────────────────────────────
 
     def _refresh_tool_icons(self) -> None:
-        for btn in (self._btn_customize, self._btn_reload, self._btn_close):
+        for btn in (
+            self._btn_customize,
+            self._btn_full_eq,
+            self._btn_lua,
+            self._btn_reload,
+            self._btn_noise_back,
+            self._btn_eq_back,
+        ):
             key = btn.property("iconKey")
             col = self.palette.accent_text if (btn.isCheckable() and btn.isChecked()) else self.palette.text_primary
             btn.setIcon(QIcon(render_icon_pixmap(key, size=15, color_hex=col)))
-        for btn in self._footer_buttons:
-            key = btn.property("iconKey")
-            col = self.palette.accent_text if (btn.isCheckable() and btn.isChecked()) else self.palette.text_secondary
-            btn.setIcon(QIcon(render_icon_pixmap(key, size=14, color_hex=col)))
 
     def _extra_qss(self) -> str:
         p = self.palette
         return f"""
-QPushButton#hdrIconBtn {{
+#deckUtilityPill {{
     background-color: {p.surface_alt};
-    border: 1px solid {p.border};
-    border-radius: 9px;
-    padding: 0px;
+    border: none;
+    border-radius: 17px;
 }}
-QPushButton#hdrIconBtn:hover {{
+#deckUtilityPill:hover {{
     background-color: {p.hover};
-    border-color: {p.accent};
-}}
-QPushButton#hdrIconBtn:checked {{
-    background-color: {p.accent};
-    border-color: {p.accent};
 }}
 
-#modeChip, #actionTile, #presetPill {{
+QPushButton#circleIconBtn {{
     background-color: {p.surface_alt};
-    border: 1px solid {p.border};
-    border-radius: 10px;
+    border: none;
+    border-radius: 17px;
+    padding: 0px;
 }}
-#modeChip:hover, #actionTile:hover, #presetPill:hover {{
+QPushButton#circleIconBtn:hover {{
     background-color: {p.hover};
-    border-color: {p.accent};
 }}
-#modeChipActive, #actionTileActive, #presetPillActive {{
+QPushButton#circleIconBtn:checked {{
     background-color: {p.accent};
-    border: 1px solid {p.accent};
-    border-radius: 10px;
+}}
+
+#modeChip {{
+    background-color: {p.surface_alt};
+    border: none;
+    border-radius: 14px;
+}}
+#modeChip:hover {{
+    background-color: {p.hover};
+}}
+#modeChipActive {{
+    background-color: {p.accent};
+    border: none;
+    border-radius: 14px;
 }}
 #modeChipDisabled {{
     background-color: {p.surface};
-    border: 1px solid {p.border};
-    border-radius: 10px;
+    border: none;
+    border-radius: 14px;
 }}
-#actionTileCustomize {{
+
+#presetPill {{
     background-color: {p.surface_alt};
-    border: 1.5px dashed {p.accent};
-    border-radius: 10px;
+    border: none;
+    border-radius: 16px;
+}}
+#presetPill:hover {{
+    background-color: {p.hover};
+}}
+#presetPillActive {{
+    background-color: {p.accent};
+    border: none;
+    border-radius: 16px;
 }}
 
 #toastBanner {{
     background-color: {p.surface_alt};
     border: 1px solid {p.accent};
-    border-radius: 9px;
+    border-radius: 14px;
 }}
 
-QPushButton#footerBtn {{
-    background-color: {p.surface};
+QLineEdit {{
+    background-color: {p.surface_alt};
     border: 1px solid {p.border};
-    border-radius: 9px;
-    padding: 6px 8px;
-    font-size: 11px;
-    font-weight: 600;
-    color: {p.text_secondary};
-}}
-QPushButton#footerBtn:hover {{
-    background-color: {p.hover};
+    border-radius: 10px;
+    padding: 6px 10px;
     color: {p.text_primary};
-    border-color: {p.accent};
+    font-size: 12px;
 }}
-QPushButton#footerBtn:checked {{
-    background-color: {p.accent};
-    color: {p.accent_text};
+QLineEdit:focus {{
     border-color: {p.accent};
 }}
 """
@@ -800,17 +886,14 @@ QPushButton#footerBtn:checked {{
             self.palette.text_secondary,
         )
         self._vol_bar.set_palette(self.palette)
-        self._battery_ring.update_state(
-            self.bridge.controller.state.battery_level,
-            self.bridge.controller.state.connected,
-            self.palette,
-        )
+        state = self.bridge.controller.state
+        self._battery_pill.update_state(state.battery_level, state.connected, self.palette, state.device_name)
         self._refresh_tool_icons()
         self._update_safety_banner()
         self._rebuild_lua_cards()
-        self._update_tray_icon(self.bridge.controller.state)
+        self._update_tray_icon(state)
         self._rebuild_tray_menu()
-        self._position_sidebar()
+        self._fit_deck_geometry()
 
         if prev_scheme and prev_scheme != self.palette.scheme_name:
             self._run_lua_hook("on_theme_change", {"scheme": self.palette.scheme_name, "accent": self.palette.accent})
@@ -818,21 +901,23 @@ QPushButton#footerBtn:checked {{
     def _update_safety_banner(self) -> None:
         if experimental_commands_enabled():
             self._safety_banner.setText("Experimental EQ writes active (TUNEDECK_EXPERIMENTAL=1)")
-            self._safety_banner.setStyleSheet(f"font-size: 9px; font-weight: 600; color: {self.palette.warning};")
         else:
             self._safety_banner.setText("Hardware Safe Mode · ANC, battery & digital headroom protected")
-            self._safety_banner.setStyleSheet(f"font-size: 9px; font-weight: 600; color: {self.palette.success};")
 
-    def _position_sidebar(self, custom_height: Optional[int] = None) -> None:
+    def _fit_deck_geometry(self) -> None:
         sb = self.lua_snapshot.sidebar
-        screen = QGuiApplication.primaryScreen()
         w = sb.width
-        h = custom_height or sb.height
+        self.setFixedWidth(w)
+        self._root.adjustSize()
+        hint_h = max(210, self._root.sizeHint().height())
+        h = max(hint_h, 240)
+
+        screen = QGuiApplication.primaryScreen()
         if screen is None:
             self.resize(w, h)
             return
         geo = screen.availableGeometry()
-        h = min(h, max(340, geo.height() - 28))
+        h = min(h, max(240, geo.height() - 28))
 
         if sb.anchor == "bottom-left":
             x = geo.x() + sb.margin_left
@@ -843,15 +928,13 @@ QPushButton#footerBtn:checked {{
         elif sb.anchor == "right":
             x = geo.x() + geo.width() - w - sb.margin
             y = geo.y() + sb.margin
-            h = max(480, geo.height() - sb.margin * 2)
         else:
             x = geo.x() + sb.margin_left
             y = geo.y() + sb.margin
-            h = max(480, geo.height() - sb.margin * 2)
 
         self.setGeometry(x, y, w, h)
 
-    # ── Signal & Action Handlers ─────────────────────────────────────────────
+    # ── Signals & Handlers ───────────────────────────────────────────────────
 
     def _connect_signals(self) -> None:
         self.bridge.signals.state_updated.connect(self._on_state_updated)
@@ -860,12 +943,17 @@ QPushButton#footerBtn:checked {{
         self._lua_ui_cmd.connect(self._handle_lua_ui_cmd)
 
     def _show_toast(self, title: str, body: str = "") -> None:
-        msg = f"{title} — {body}" if (title and body) else (title or body)
+        msg = f"{title} · {body}" if (title and body) else (title or body)
         if not msg:
             return
         self._toast_lbl.setText(msg)
         self._toast_banner.setVisible(True)
-        self._toast_timer.start(2600)
+        self._fit_deck_geometry()
+        self._toast_timer.start(2400)
+
+    def _hide_toast(self) -> None:
+        self._toast_banner.setVisible(False)
+        self._fit_deck_geometry()
 
     def _append_log(self, text: str) -> None:
         self._log_box.appendPlainText(text)
@@ -915,7 +1003,7 @@ QPushButton#footerBtn:checked {{
             self._lbl_lua_badge.setVisible(bool(txt))
             if txt:
                 self._lbl_lua_badge.setStyleSheet(
-                    f"font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 7px; "
+                    f"font-size: 10px; font-weight: 700; padding: 3px 9px; border-radius: 10px; "
                     f"background-color: {self.palette.accent}; color: {self.palette.accent_text};"
                 )
         elif cmd.startswith("toast:"):
@@ -943,7 +1031,9 @@ QPushButton#footerBtn:checked {{
         self.bridge.set_all_eq_bands(bands)
         for pill in self._preset_buttons:
             pill.set_state(pill.preset.id == preset.id, self.palette)
-        self._show_toast(f"EQ: {preset.name}", f"Headroom trim {preset.headroom_db:.1f} dB")
+        if self._tile_eq is not None:
+            self._tile_eq.set_meta(subtitle=preset.name, checked=True)
+        self._show_toast(preset.name, f"Trim {preset.headroom_db:.1f} dB")
         self._run_lua_hook("on_eq_change", {"preset": preset.name, "bands": bands})
 
     def _on_noise_selected(self, mode: NoiseMode) -> None:
@@ -980,16 +1070,30 @@ QPushButton#footerBtn:checked {{
     def _on_state_updated(self, state: HeadsetState) -> None:
         self._lbl_device.setText(state.device_name)
         mode_tag = "SIM" if self.bridge.simulate else "BT"
-        self._lbl_subtitle.setText(
-            f"{'Connected' if state.connected else 'Offline'} · {mode_tag} · {state.profile.protocol_family.name}"
+        self._lbl_noise_device.setText(
+            f"{state.device_name} · {'Connected' if state.connected else 'Offline'} ({mode_tag})"
         )
-        self._battery_ring.update_state(state.battery_level, state.connected, self.palette)
+        self._battery_pill.update_state(state.battery_level, state.connected, self.palette, state.device_name)
         self._update_tray_icon(state)
         self._rebuild_tray_menu()
         self._noise_widget.update_from_state(state)
 
+        if self._tile_noise is not None:
+            noise_icon = {
+                NoiseMode.ANC: "anc",
+                NoiseMode.AMBIENT_AWARE: "ambient",
+                NoiseMode.TALKTHRU: "talkthru",
+                NoiseMode.OFF: "off",
+            }.get(state.noise_mode, "anc")
+            self._tile_noise.set_meta(
+                subtitle=state.noise_mode_name,
+                icon=noise_icon,
+                checked=(state.noise_mode != NoiseMode.OFF),
+            )
+
         if state.connected and not self._was_connected:
             self._was_connected = True
+            self._rebuild_lua_cards()
             self._run_lua_hook("on_connect", {"device": self._device_dict(state)})
             if self.lua_snapshot.sidebar.auto_show and not self.isVisible():
                 self.show_sidebar()
@@ -1012,8 +1116,7 @@ QPushButton#footerBtn:checked {{
     def _on_hotplug_tick(self) -> None:
         if self.bridge.controller.connected:
             return
-        import time as _time
-        now = _time.monotonic()
+        now = time.monotonic()
         if now - self._last_hotplug_attempt < 4.5:
             return
         try:
@@ -1040,12 +1143,6 @@ QPushButton#footerBtn:checked {{
             args.append("--sim")
         subprocess.Popen([sys.executable, "-m", "tunedeck_gui", *args], start_new_session=True)
 
-    def _on_close_clicked(self) -> None:
-        if self.daemon_mode or self.tray_icon is not None:
-            self.hide()
-        else:
-            self.close()
-
     def _quit_app(self) -> None:
         if self.tray_icon:
             self.tray_icon.hide()
@@ -1053,13 +1150,20 @@ QPushButton#footerBtn:checked {{
         if app:
             app.quit()
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            if self._stack.currentIndex() != self.PAGE_MAIN:
+                self._switch_page(self.PAGE_MAIN)
+            else:
+                self.hide()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event) -> None:
-        if hasattr(self, "_hotplug_timer"):
-            self._hotplug_timer.stop()
-        if hasattr(self, "_toast_timer"):
-            self._toast_timer.stop()
-        if hasattr(self, "_reload_debounce"):
-            self._reload_debounce.stop()
+        for timer_attr in ("_hotplug_timer", "_toast_timer", "_reload_debounce"):
+            t = getattr(self, timer_attr, None)
+            if t is not None:
+                t.stop()
         if self.tray_icon:
             self.tray_icon.hide()
         super().closeEvent(event)
@@ -1071,14 +1175,16 @@ QPushButton#footerBtn:checked {{
             and self.daemon_mode
             and self.lua_snapshot.sidebar.auto_hide_on_blur
             and not self._customize_mode
+            and self._stack.currentIndex() != self.PAGE_CUSTOMIZE
             and self.isVisible()
         ):
             self.hide()
         super().changeEvent(event)
 
     def show_sidebar(self) -> None:
+        self._stack.setCurrentIndex(self.PAGE_MAIN)
         self._sync_pipewire_volume()
-        self._position_sidebar()
+        self._fit_deck_geometry()
         self.show()
         self.raise_()
         self.activateWindow()

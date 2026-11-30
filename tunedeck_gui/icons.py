@@ -37,6 +37,7 @@ ICON_CATALOG: list[tuple[str, str]] = [
 _KNOWN_KEYS = {k for k, _ in ICON_CATALOG} | {
     "off", "mute", "customize", "drag", "refresh", "close",
     "settings", "log", "eye", "eye_off", "check", "power",
+    "battery", "arrow_right", "arrow_left", "bluetooth",
 }
 
 # Heuristic fallback mapping for empty or legacy icons in older init.lua files
@@ -276,6 +277,30 @@ def _draw_vector_icon(p: QPainter, key: str, s: float, col: QColor) -> None:
                 QPointF(s * 0.5 + math.cos(ang) * s * 0.22, s * 0.5 + math.sin(ang) * s * 0.22),
                 QPointF(s * 0.5 + math.cos(ang) * s * 0.34, s * 0.5 + math.sin(ang) * s * 0.34),
             )
+
+    elif key == "battery":
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.28, s * 0.62, s * 0.44), s * 0.08, s * 0.08)
+        p.drawLine(QPointF(s * 0.83, s * 0.42), QPointF(s * 0.83, s * 0.58))
+        p.setBrush(QBrush(col))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(s * 0.23, s * 0.35, s * 0.42, s * 0.30), s * 0.04, s * 0.04)
+
+    elif key == "arrow_right":
+        p.drawLine(QPointF(s * 0.24, s * 0.50), QPointF(s * 0.74, s * 0.50))
+        p.drawLine(QPointF(s * 0.54, s * 0.30), QPointF(s * 0.76, s * 0.50))
+        p.drawLine(QPointF(s * 0.54, s * 0.70), QPointF(s * 0.76, s * 0.50))
+
+    elif key == "arrow_left":
+        p.drawLine(QPointF(s * 0.76, s * 0.50), QPointF(s * 0.26, s * 0.50))
+        p.drawLine(QPointF(s * 0.46, s * 0.30), QPointF(s * 0.24, s * 0.50))
+        p.drawLine(QPointF(s * 0.46, s * 0.70), QPointF(s * 0.24, s * 0.50))
+
+    elif key == "bluetooth":
+        p.drawLine(QPointF(s * 0.50, s * 0.16), QPointF(s * 0.50, s * 0.84))
+        p.drawLine(QPointF(s * 0.50, s * 0.16), QPointF(s * 0.70, s * 0.34))
+        p.drawLine(QPointF(s * 0.70, s * 0.34), QPointF(s * 0.32, s * 0.64))
+        p.drawLine(QPointF(s * 0.32, s * 0.36), QPointF(s * 0.70, s * 0.66))
+        p.drawLine(QPointF(s * 0.70, s * 0.66), QPointF(s * 0.50, s * 0.84))
 
     else:
         # Custom Unicode glyph / emoji fallback
