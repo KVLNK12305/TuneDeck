@@ -20,6 +20,13 @@ return {
         auto_hide = true,          -- Automatically hide when the headset disconnects
         auto_hide_on_blur = true,  -- Dismiss deck when clicking outside it
         caelestia_sync = true,     -- Sync Material You palette from ~/.local/state/caelestia/scheme.json
+        hotkey = "Ctrl+Alt+J",     -- Global Windows toggle shortcut (set "" to disable)
+        hotkeys = {                -- Optional global Windows hotkey mappings:
+            -- ["Ctrl+Alt+N"] = "cycle_noise",
+            -- ["Ctrl+Alt+E"] = "cycle_eq",
+            -- ["Ctrl+Alt+M"] = "toggle_mute",
+            -- ["Ctrl+Alt+F"] = "action:focus_anc",
+        },
     },
 
     -- ─── Theme Overrides (optional; overrides Caelestia colors if set) ────

@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,6 +106,8 @@ class LuaSidebarConfig:
     auto_hide: bool = True
     auto_hide_on_blur: bool = True
     caelestia_sync: bool = True
+    hotkey: str = "Ctrl+Alt+J"
+    hotkeys: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -164,6 +167,7 @@ class LuaEngine:
         self.timeout_s = timeout_s
         self.min_hw_interval_s = min_hw_interval_s
         self._last_hw_cmd_ts: float = 0.0
+        self._state_lock = threading.RLock()
         self.snapshot = LuaConfigSnapshot(
             lua_binary=self.lua_binary,
             script_path=str(self.script_path),
@@ -173,21 +177,28 @@ class LuaEngine:
 
     def load_state(self) -> dict[str, Any]:
         """Read persistent Lua/UI state JSON cleanly."""
-        if not self.state_path.exists():
-            return {}
-        try:
-            data = json.loads(self.state_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+        with self._state_lock:
+            if not self.state_path.exists():
+                return {}
+            try:
+                data = json.loads(self.state_path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except (OSError, json.JSONDecodeError):
+                return {}
 
     def save_state(self, state: dict[str, Any]) -> None:
-        """Persist state dictionary safely."""
-        try:
-            self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
-        except OSError:
-            pass
+        """Persist state dictionary atomically."""
+        with self._state_lock:
+            try:
+                self.state_path.parent.mkdir(parents=True, exist_ok=True)
+                # Write to temp file and atomically replace to prevent truncated JSON on concurrent hooks.
+                tmp_path = self.state_path.with_name(
+                    f".{self.state_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                )
+                tmp_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+                os.replace(tmp_path, self.state_path)
+            except OSError:
+                pass
 
     def update_ui_override(
         self,
@@ -201,33 +212,34 @@ class LuaEngine:
         reset: bool = False,
     ) -> None:
         """Save sidebar drag-order & icon/label/subtitle overrides cleanly without mangling init.lua."""
-        state = self.load_state()
-        if reset:
-            state.pop("_ui", None)
+        with self._state_lock:
+            state = self.load_state()
+            if reset:
+                state.pop("_ui", None)
+                self.save_state(state)
+                return
+
+            ui = state.setdefault("_ui", {})
+            if not isinstance(ui, dict):
+                ui = {}
+                state["_ui"] = ui
+
+            if action_order is not None:
+                ui["order"] = list(action_order)
+
+            if action_id:
+                actions_meta = ui.setdefault("actions", {})
+                entry = actions_meta.setdefault(action_id, {})
+                if icon is not None:
+                    entry["icon"] = icon
+                if label is not None:
+                    entry["label"] = label
+                if subtitle is not None:
+                    entry["subtitle"] = subtitle
+                if hidden is not None:
+                    entry["hidden"] = bool(hidden)
+
             self.save_state(state)
-            return
-
-        ui = state.setdefault("_ui", {})
-        if not isinstance(ui, dict):
-            ui = {}
-            state["_ui"] = ui
-
-        if action_order is not None:
-            ui["order"] = list(action_order)
-
-        if action_id:
-            actions_meta = ui.setdefault("actions", {})
-            entry = actions_meta.setdefault(action_id, {})
-            if icon is not None:
-                entry["icon"] = icon
-            if label is not None:
-                entry["label"] = label
-            if subtitle is not None:
-                entry["subtitle"] = subtitle
-            if hidden is not None:
-                entry["hidden"] = bool(hidden)
-
-        self.save_state(state)
 
     # ── Runner invocation ────────────────────────────────────────────────────
 
@@ -239,20 +251,26 @@ class LuaEngine:
         if not RUNNER_PATH.exists():
             return {"ok": False, "error": f"Lua runner harness missing: {RUNNER_PATH}"}
 
-        state_json = json.dumps(self.load_state())
-        cmd = [self.lua_binary, str(RUNNER_PATH), mode, str(self.script_path)]
+        # Pass JSON via stdin (--stdin) and force UTF-8 stdout decoding so Windows
+        # ANSI argv / cp1252 defaults do not produce mojibake (e.g. 'Â·').
+        state_json = json.dumps(self.load_state(), ensure_ascii=False)
+        cmd = [self.lua_binary, str(RUNNER_PATH), mode, str(self.script_path), "--stdin"]
         if mode == "inspect":
-            cmd.append(state_json)
+            stdin_payload = state_json
         else:
-            cmd.append(event_json or "{}")
-            cmd.append(state_json)
+            stdin_payload = f"{event_json or '{}'}\n{state_json}"
 
         try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
                 cmd,
+                input=stdin_payload,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout_s,
+                creationflags=flags,
             )
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": f"Lua script timed out after {self.timeout_s}s (infinite loop protection)."}
@@ -375,6 +393,14 @@ class LuaEngine:
         side = str(sb_raw.get("side", "left" if "left" in anchor else "right")).lower()
         if side not in ("left", "right"):
             side = "left"
+        raw_hotkey = sb_raw.get("hotkey", "Ctrl+Alt+J")
+        hotkey = "" if raw_hotkey is False else str(raw_hotkey or "").strip()
+        hotkeys_map: dict[str, str] = {}
+        raw_hotkeys = sb_raw.get("hotkeys")
+        if isinstance(raw_hotkeys, dict):
+            for k, v in raw_hotkeys.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                    hotkeys_map[k.strip()] = v.strip()
         sidebar = LuaSidebarConfig(
             anchor=anchor,
             side=side,
@@ -388,6 +414,8 @@ class LuaEngine:
             auto_hide=bool(sb_raw.get("auto_hide", True)),
             auto_hide_on_blur=bool(sb_raw.get("auto_hide_on_blur", True)),
             caelestia_sync=bool(sb_raw.get("caelestia_sync", True)),
+            hotkey=hotkey,
+            hotkeys=hotkeys_map,
         )
 
         theme = {}
@@ -472,14 +500,15 @@ class LuaEngine:
         payload = json.dumps({"hook": hook_name, "data": data or {}})
         res = self._run_runner("hook", event_json=payload)
 
-        # Persist any api.set_state updates cleanly
+        # Persist any api.set_state updates cleanly under lock
         patch = res.get("state_patch")
         if isinstance(patch, dict) and patch:
-            st = self.load_state()
-            for k, v in patch.items():
-                if k != "_ui":
-                    st[k] = v
-            self.save_state(st)
+            with self._state_lock:
+                st = self.load_state()
+                for k, v in patch.items():
+                    if k != "_ui":
+                        st[k] = v
+                self.save_state(st)
 
         actions = res.get("actions") or []
         err = None if res.get("ok") else res.get("error")
