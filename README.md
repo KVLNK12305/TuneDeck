@@ -72,23 +72,28 @@ Tested on real hardware: Linux (maintainer) and Windows 11 (community tester). E
 
 Requires Python 3.10+. On Linux you need BlueZ running and your user in the `bluetooth` group (and `libxcb-cursor0` on X11).
 
-### Using `uv` (recommended, Windows / Linux / macOS)
+### Single-Command Global Install (No `.venv` Activation Required)
+
+`tunedeck` bundles the **TUI (`tunedeck`)**, **Audio Studio GUI (`tunedeck-gui`)**, **Quick SideDeck (`tunedeck-sidebar`)**, and **CLI (`tunedeck cli` / `jblpc`)** in one package:
 
 ```bash
-git clone https://github.com/KVLNK12305/TuneDeck.git
-cd TuneDeck
-uv sync --extra gui
+# 1. Install once globally with uv (or pipx / pip)
+uv tool install git+https://github.com/KVLNK12305/TuneDeck.git
+# (Or from a local clone: uv tool install .)
+
+# 2. Register OS shortcuts/autostart, create init.lua, and activate Quick SideDeck now
+tunedeck setup
 ```
 
-### Using `pip` / `python3`
+`tunedeck setup` adds Start Menu / Desktop / XDG launchers + Login Startup (`Ctrl+Alt+J` on Windows, tray/systemd on Linux) and immediately starts the Quick Control SideDeck in the background. Use `--no-startup`, `--no-desktop`, `--no-start`, `--sim`, or `--uninstall` as needed.
+
+### From Source / Development (`.venv`)
 
 ```bash
 git clone https://github.com/KVLNK12305/TuneDeck.git
 cd TuneDeck
-python3 -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows:     .venv\Scripts\Activate.ps1
-python -m pip install -e ".[gui]"
+uv sync
+uv run pytest
 ```
 
 ### One-Command Desktop, Shortcuts & Tray Autostart Setup

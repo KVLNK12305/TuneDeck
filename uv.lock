@@ -418,20 +418,16 @@ name = "tunedeck"
 version = "0.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "dbus-fast", version = "5.0.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and sys_platform == 'linux'" },
+    { name = "dbus-fast", version = "5.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform == 'linux'" },
     { name = "platformdirs", version = "4.12.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "platformdirs", version = "4.14.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pyside6-essentials" },
     { name = "rich" },
     { name = "textual" },
 ]
 
 [package.optional-dependencies]
-dbus = [
-    { name = "dbus-fast", version = "5.0.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and sys_platform == 'linux'" },
-    { name = "dbus-fast", version = "5.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform == 'linux'" },
-]
-gui = [
-    { name = "pyside6-essentials" },
-]
 test = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -445,15 +441,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbus-fast", marker = "sys_platform == 'linux' and extra == 'dbus'", specifier = ">=2.0.0" },
+    { name = "dbus-fast", marker = "sys_platform == 'linux'", specifier = ">=2.0.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
-    { name = "pyside6-essentials", marker = "extra == 'gui'", specifier = ">=6.5.0" },
+    { name = "pyside6-essentials", specifier = ">=6.5.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.23.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "textual", specifier = ">=0.50.0" },
 ]
-provides-extras = ["gui", "test", "dbus"]
+provides-extras = ["gui", "dbus", "test"]
 
 [package.metadata.requires-dev]
 dev = [

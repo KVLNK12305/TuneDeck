@@ -16,18 +16,17 @@ dependencies = [
     "textual>=0.50.0",
     "rich>=13.0.0",
     "platformdirs>=4.0.0",
+    "PySide6-Essentials>=6.5.0",
+    "dbus-fast>=2.0.0; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
-gui = [
-    "PySide6-Essentials>=6.5.0",
-]
+# Compatibility no-op extras (GUI + Linux D-Bus are now included in core dependencies)
+gui = []
+dbus = []
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
-]
-dbus = [
-    "dbus-fast>=2.0.0; sys_platform == 'linux'",
 ]
 
 [dependency-groups]
@@ -48,3 +47,4 @@ include = ["jblpc*", "tunedeck_gui*"]
 
 [tool.setuptools.package-data]
 "jblpc.lua_runtime" = ["*.lua"]
+"tunedeck_gui" = ["assets/*.png", "assets/*.ico", "assets/devices/*.jpg"]

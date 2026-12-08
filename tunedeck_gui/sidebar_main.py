@@ -142,11 +142,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--reload-lua", action="store_true", default=False, help="Reload init.lua in running deck")
     parser.add_argument("--quit", action="store_true", default=False, help="Gracefully stop a running deck daemon")
     parser.add_argument("--replace", action="store_true", default=False, help="Replace any existing deck daemon")
+    parser.add_argument("--no-tray", action="store_true", default=False, help="Exit when closed instead of staying in system tray")
+    parser.add_argument("--setup", action="store_true", default=False, help="Configure shortcuts, autostart, and activate SideDeck")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
+    if args.setup:
+        from jblpc.setup_cmd import run_setup
+        setup_args = ["--sim"] if args.sim else []
+        return run_setup(setup_args)
     sock_path = get_ipc_socket_path()
 
     for flag, cmd in (
@@ -184,7 +190,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
     app = create_application()
-    persist_tray = bool(args.daemon or args.toggle)
+    persist_tray = not bool(args.no_tray)
     app.setQuitOnLastWindowClosed(not persist_tray)
 
     bridge = GuiControllerBridge(

@@ -7,6 +7,9 @@ Usage:
     tunedeck --sim               # Launch TUI in simulation mode
     tunedeck cli <cmd>           # CLI mode
     tunedeck cli --sim <cmd>     # CLI simulation mode
+    tunedeck gui                 # Audio Studio GUI
+    tunedeck sidebar             # Quick Control SideDeck
+    tunedeck setup               # Configure shortcuts, autostart & activate SideDeck
 """
 
 import sys
@@ -16,6 +19,12 @@ from .controller import HeadsetController
 
 def main():
     args = sys.argv[1:]
+
+    # Package setup & SideDeck activation (`tunedeck setup`, `install`, `activate`, `--setup`)
+    if "--setup" in args or (args and args[0] in ("setup", "install", "activate")):
+        from .setup_cmd import run_setup
+        setup_args = [a for a in args if a not in ("setup", "install", "activate", "--setup")]
+        sys.exit(run_setup(setup_args))
 
     # Check for simulation flag
     simulate = "--sim" in args
