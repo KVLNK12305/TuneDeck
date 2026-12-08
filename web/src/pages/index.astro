@@ -1,0 +1,443 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { InteractiveDeckStudio } from '../components/InteractiveDeckStudio';
+import { SpotlightCard } from '../components/SpotlightCard';
+import { InstallTabs } from '../components/InstallTabs';
+
+const storyChapters = [
+  {
+    step: '01 · DESK STATE',
+    axis: 'YAW -8° · PITCH +4°',
+    title: 'Before you put the headset on, audio lives three clicks deep.',
+    body: 'Phone-only companion apps lock EQ curves, ANC toggles, and battery history away from your desktop workflow—while generic OS sliders ignore hardware presets completely.',
+    tag: 'Tilted Off-Axis',
+  },
+  {
+    step: '02 · HEADSET ON',
+    axis: 'CALIBRATING · ROLL SWEEP → 0°',
+    title: 'One hotkey or click snaps the entire workspace into focus.',
+    body: 'Press Ctrl+Alt+J on Windows or SUPER+J on Hyprland. TuneDeck opens a borderless Quick Deck backed by a serialized RFCOMM bridge and native PipeWire / CoreAudio control.',
+    tag: 'RFCOMM + Hotkey Lock',
+  },
+  {
+    step: '03 · INSIDE THE STUDIO',
+    axis: 'YAW +6° · SPLINE STAGE',
+    title: 'Shape 10 parametric bands with real-time headroom protection.',
+    body: 'Drag direct-manipulation bezier nodes across 32 Hz – 16 kHz, swap Lua-scripted Focus or Late-Night curves, and watch pre-amp trim prevent digital clipping.',
+    tag: '10-Band Spline EQ',
+  },
+  {
+    step: '04 · ANY OS, ANY DISTRO',
+    axis: 'LEVEL · 0° LOCKED',
+    title: 'Ubuntu, Fedora, Debian, Arch, GNOME, KDE, Hyprland, or Windows 11.',
+    body: 'No Electron shell spam: native BlueZ D-Bus & UPower on Linux (with bluetoothctl fallback) and Win32 SetupAPI & CoreAudio COM on Windows.',
+    tag: 'Cross-Platform Native',
+  },
+];
+
+const loaderBars = Array.from({ length: 18 }, (_, i) => i);
+const cameraStops = [
+  { id: 'hero-intro', label: '01 · Overview' },
+  { id: 'hero-studio', label: '02 · Live Deck' },
+  { id: 'spatial-story', label: '03 · Spatial Story' },
+  { id: 'showcase', label: '04 · Architecture' },
+  { id: 'install', label: '05 · Install' },
+];
+---
+
+<BaseLayout>
+  <!-- Innovative Acoustic Boot Preloader (instant bypass on reduced motion or click Skip) -->
+  <div
+    id="td-preloader"
+    aria-label="Loading TuneDeck workspace"
+    class="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-[#090a0f] px-6 select-none overflow-hidden"
+  >
+    <div
+      id="td-loader-glow"
+      class="pointer-events-none absolute h-80 w-80 rounded-full bg-[var(--td-accent)]/20 blur-[110px]"
+    />
+
+    <!-- Top split shutter visual cue -->
+    <div id="td-loader-core" class="relative z-10 flex flex-col items-center max-w-md w-full text-center">
+      <!-- Radial frequency dial + emblem -->
+      <div class="relative flex items-center justify-center h-28 w-28">
+        <svg class="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+          <circle
+            cx="50"
+            cy="50"
+            r="44"
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            stroke-width="2"
+          />
+          <circle
+            id="td-loader-ring"
+            cx="50"
+            cy="50"
+            r="44"
+            fill="none"
+            stroke="var(--td-accent)"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-dasharray="276.46"
+            stroke-dashoffset="276.46"
+          />
+        </svg>
+        <img
+          src="/assets/logo.png"
+          alt="TuneDeck"
+          class="h-12 w-12 rounded-2xl ring-1 ring-white/15 shadow-lg"
+        />
+      </div>
+
+      <!-- 18-band Acoustic Sweep Spectrum -->
+      <div class="mt-6 flex items-end justify-center gap-1 h-9 px-4">
+        {loaderBars.map((bar) => (
+          <span
+            data-loader-bar={bar}
+            class="td-loader-bar w-1 rounded-full bg-gradient-to-t from-[var(--td-accent)] to-[var(--td-secondary)]"
+            style={`height: ${36 + Math.round(Math.sin(bar * 0.55) * 28 + 24)}%; animation-delay: ${(bar * 0.045).toFixed(3)}s;`}
+          />
+        ))}
+      </div>
+
+      <!-- Frequency & Stage Telemetry -->
+      <div class="mt-5 flex items-center justify-between w-full max-w-xs text-[11px] font-mono text-[var(--td-text-muted)] border-b border-white/10 pb-2">
+        <span id="td-loader-freq" class="text-[var(--td-secondary)] font-bold tabular-nums">32 Hz</span>
+        <span id="td-loader-step" class="truncate px-2">PROBING RFCOMM STACK</span>
+        <span id="td-loader-pct" class="text-[var(--td-text)] font-bold tabular-nums">0%</span>
+      </div>
+
+      <button
+        type="button"
+        id="td-loader-skip"
+        class="mt-5 rounded-full border border-white/10 bg-white/5 px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[var(--td-text-subtle)] hover:text-[var(--td-text)] hover:border-[var(--td-accent)] transition-colors cursor-pointer"
+      >
+        Skip calibration · Esc
+      </button>
+    </div>
+
+    <script is:inline>
+      // Never block paint for users with prefers-reduced-motion
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        var el = document.getElementById('td-preloader');
+        if (el) el.style.display = 'none';
+      }
+    </script>
+  </div>
+
+  <!-- Calibration Shockwave Flash Overlay (driven when "Put On Headset" is pressed) -->
+  <div
+    id="td-vr-hud"
+    aria-live="polite"
+    class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center opacity-0 transition-opacity duration-300"
+  >
+    <div class="rounded-full border border-[var(--td-accent)]/60 bg-[var(--td-bg)]/85 px-6 py-3 backdrop-blur-xl shadow-[0_0_60px_rgba(255,102,0,0.35)] flex items-center gap-3">
+      <span class="h-2.5 w-2.5 rounded-full bg-[var(--td-accent)] animate-ping" />
+      <span id="td-vr-hud-text" class="text-xs sm:text-sm font-mono font-bold tracking-wider uppercase text-[var(--td-text)]">
+        SPATIAL ORIENTATION LOCKED · ANC READY
+      </span>
+    </div>
+  </div>
+
+  <!-- Floating Camera Reading-Stop Telemetry Rail (desktop right edge) -->
+  <aside
+    id="td-camera-rail"
+    aria-label="Camera reading stops"
+    class="hidden xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-2"
+  >
+    <div class="rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)]/80 px-3 py-2.5 backdrop-blur-xl shadow-lg">
+      <div class="flex items-center justify-end gap-2 pb-2 mb-2 border-b border-[var(--td-border)]">
+        <span id="td-cam-state-dot" class="h-2 w-2 rounded-full bg-emerald-400" />
+        <span id="td-cam-state-text" class="text-[10px] font-mono font-bold tracking-wider text-[var(--td-text)]">
+          CAM LOCKED
+        </span>
+      </div>
+      <div class="flex flex-col items-end gap-1.5">
+        {cameraStops.map((stop, idx) => (
+          <a
+            href={`#${stop.id}`}
+            data-cam-rail-item={idx}
+            class="group flex items-center gap-2 text-[10px] font-mono text-[var(--td-text-subtle)] hover:text-[var(--td-text)] transition-colors"
+          >
+            <span class="opacity-80 group-hover:opacity-100">{stop.label}</span>
+            <span
+              data-cam-dot
+              class="h-1.5 w-1.5 rounded-full bg-[var(--td-border)] transition-all"
+            />
+          </a>
+        ))}
+      </div>
+    </div>
+  </aside>
+
+  <div id="td-spatial-perspective" style="perspective: 1650px; overflow-x: clip;">
+    <div id="td-spatial-world" class="will-change-transform">
+      <!-- Hero -->
+      <section
+        id="hero-intro"
+        data-reading-stop="01 · HERO OVERVIEW"
+        class="relative overflow-hidden td-grid-bg border-b border-[var(--td-border)]"
+      >
+        <div data-gsap="hero-glow" class="pointer-events-none absolute inset-x-0 -top-24 mx-auto h-72 max-w-3xl rounded-full bg-[var(--td-accent)]/15 blur-[110px]" />
+
+        <div class="relative mx-auto max-w-6xl px-4 sm:px-6 pt-14 pb-16">
+          <div class="flex flex-col items-center text-center max-w-3xl mx-auto">
+            <a
+              href="/docs"
+              data-gsap="hero"
+              class="td-shimmer-pill inline-flex items-center gap-2 rounded-full border border-[var(--td-border)] px-3.5 py-1 text-xs font-semibold text-[var(--td-text-muted)] hover:border-[var(--td-accent)] transition-colors"
+            >
+              <span class="h-1.5 w-1.5 rounded-full bg-[var(--td-accent)]" />
+              <span>v0.4.0 · Linux (GNOME · KDE · Hyprland · Sway) &amp; Windows 11</span>
+            </a>
+
+            <h1 data-gsap="hero" class="mt-6 text-4xl sm:text-6xl font-black tracking-tight leading-[1.06]">
+              Your JBL Headset, <span class="text-[var(--td-accent)]">Desktop-Native</span> &amp; Scriptable.
+            </h1>
+
+            <p data-gsap="hero" class="mt-5 text-base sm:text-lg text-[var(--td-text-muted)] max-w-2xl leading-relaxed">
+              TuneDeck replaces clunky mobile-only companion apps with a Qt6 Audio Studio, a Lua-customizable Quick Tray Deck, a Textual TUI, and a scriptable CLI over Bluetooth RFCOMM.
+            </p>
+
+            <div data-gsap="hero" class="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                id="td-wear-headset-btn"
+                data-wearing="false"
+                class="group inline-flex items-center gap-2 rounded-full bg-[var(--td-accent)] px-6 py-2.5 text-xs sm:text-sm font-bold text-[var(--td-accent-text)] shadow-lg hover:opacity-95 transition-all cursor-pointer"
+              >
+                <span class="inline-block transition-transform group-hover:scale-110">🎧</span>
+                <span id="td-wear-headset-label">Put On Headset · Calibrate View</span>
+              </button>
+              <a
+                href="#install"
+                class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-5 py-2.5 text-xs sm:text-sm font-bold text-[var(--td-text)] hover:border-[var(--td-accent)] transition-colors"
+              >
+                Install
+              </a>
+              <a
+                href="/docs"
+                class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-5 py-2.5 text-xs sm:text-sm font-bold text-[var(--td-text)] hover:border-[var(--td-accent)] transition-colors"
+              >
+                Read the Docs
+              </a>
+            </div>
+
+            <!-- Live VR / Spatial Axis Readout Pill -->
+            <div
+              data-gsap="hero"
+              class="mt-5 inline-flex items-center gap-2.5 rounded-full border border-[var(--td-border)] bg-[var(--td-surface)]/80 px-3.5 py-1 text-[11px] font-mono text-[var(--td-text-muted)]"
+            >
+              <span id="td-orientation-dot" class="h-2 w-2 rounded-full bg-amber-400" />
+              <span id="td-orientation-status">DESK TILT ACTIVE · PRESS BUTTON OR SCROLL TO LOCK HEADSET</span>
+            </div>
+          </div>
+
+          <!-- Interactive Live Island (Reading Stop #2) -->
+          <div id="hero-studio" data-gsap="hero-studio" data-reading-stop="02 · LIVE DECK" class="mt-12">
+            <InteractiveDeckStudio client:load />
+          </div>
+        </div>
+      </section>
+
+      <!-- Spatial Storytelling Sequence: Screen Orientation Shifts Across Story Beats -->
+      <section id="spatial-story" data-reading-stop="03 · SPATIAL STORY" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
+        <div data-gsap="section-head" class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div class="max-w-2xl">
+            <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">
+              Spatial Walkthrough · Camera Reading Stops
+            </div>
+            <h2 class="mt-2 text-2xl sm:text-4xl font-extrabold tracking-tight">
+              Scroll to pilot the camera — it brakes cleanly when you pause to read.
+            </h2>
+          </div>
+          <div class="inline-flex items-center gap-2 self-start md:self-auto rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-3.5 py-1.5 text-[11px] font-mono text-[var(--td-secondary)]">
+            <span>CAMERA</span>
+            <span id="td-story-axis" class="text-[var(--td-text)] font-bold">LOCKED · 0°</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5" style="perspective: 1200px;">
+          {storyChapters.map((ch, idx) => (
+            <div
+              data-gsap="story-beat"
+              data-story-idx={idx}
+              class="rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)]/85 p-6 backdrop-blur-md transition-colors hover:border-[var(--td-accent)]/60 will-change-transform"
+            >
+              <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+                <span class="font-bold text-[var(--td-accent)]">{ch.step}</span>
+                <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface-alt)] px-2.5 py-0.5 text-[var(--td-text-muted)]">
+                  {ch.axis}
+                </span>
+              </div>
+              <h3 class="mt-3 text-lg sm:text-xl font-bold tracking-tight text-[var(--td-text)]">
+                {ch.title}
+              </h3>
+              <p class="mt-2 text-xs sm:text-sm leading-relaxed text-[var(--td-text-muted)]">
+                {ch.body}
+              </p>
+              <div class="mt-4 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--td-secondary)]">
+                <span class="h-1.5 w-1.5 rounded-full bg-[var(--td-secondary)]" />
+                <span>{ch.tag}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <!-- Bento Showcase (Reading Stop #4) -->
+      <section id="showcase" data-reading-stop="04 · ARCHITECTURE" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
+        <div data-gsap="section-head" class="max-w-2xl mb-10">
+          <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">Architecture &amp; Craft</div>
+          <h2 class="mt-2 text-2xl sm:text-4xl font-extrabold tracking-tight">
+            Built for Any Linux Desktop. Engineered for Windows too.
+          </h2>
+          <p class="mt-3 text-sm sm:text-base text-[var(--td-text-muted)]">
+            One codebase, zero Electron bloat: BlueZ D-Bus, UPower, PipeWire &amp; PulseAudio across Ubuntu, Debian, Fedora, Arch, GNOME, KDE, and Hyprland — plus native Win32 SetupAPI &amp; CoreAudio COM on Windows.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div data-gsap="bento-card" class="lg:col-span-8">
+            <SpotlightCard client:visible className="h-full p-5">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h3 class="text-base font-bold">Audio Studio &amp; 10-Band Spline EQ</h3>
+                  <p class="text-xs text-[var(--td-text-muted)]">Direct-manipulation bezier response curve, digital headroom protection, and Ctrl+K command palette.</p>
+                </div>
+                <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface-alt)] px-2.5 py-1 text-[10px] font-bold text-[var(--td-accent)]">
+                  tunedeck-gui
+                </span>
+              </div>
+              <div class="overflow-hidden rounded-xl border border-[var(--td-border)]">
+                <img
+                  data-gsap="parallax-img"
+                  src="/assets/screenshots/studio_eq.png"
+                  alt="TuneDeck Audio Studio"
+                  class="w-full will-change-transform"
+                  loading="lazy"
+                />
+              </div>
+            </SpotlightCard>
+          </div>
+
+          <div data-gsap="bento-card" class="lg:col-span-4">
+            <SpotlightCard client:visible className="h-full p-5 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-base font-bold">Quick Control Deck</h3>
+                  <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface-alt)] px-2.5 py-1 text-[10px] font-bold text-[var(--td-secondary)]">
+                    Ctrl+Alt+J / SUPER+J
+                  </span>
+                </div>
+                <p class="text-xs text-[var(--td-text-muted)] mb-4">
+                  Borderless tray deck with auto-anchoring on GNOME/KDE/XFCE, Caelestia &amp; Windows Accent sync, drag-reorder tiles, and inline drawers.
+                </p>
+              </div>
+              <div class="overflow-hidden rounded-xl border border-[var(--td-border)]">
+                <img
+                  data-gsap="parallax-img"
+                  src="/assets/screenshots/quick_deck.png"
+                  alt="TuneDeck Quick Control Deck"
+                  class="w-full will-change-transform"
+                  loading="lazy"
+                />
+              </div>
+            </SpotlightCard>
+          </div>
+
+          <div data-gsap="bento-card" class="lg:col-span-5">
+            <SpotlightCard client:visible className="h-full p-5 flex flex-col justify-between">
+              <div>
+                <h3 class="text-base font-bold">Inline EQ Curve Drawer</h3>
+                <p class="text-xs text-[var(--td-text-muted)] mt-1 mb-4">
+                  Switch Lua-defined sound curves straight from the tray or jump seamlessly into the shared-bridge 10-band Studio.
+                </p>
+              </div>
+              <div class="overflow-hidden rounded-xl border border-[var(--td-border)]">
+                <img
+                  data-gsap="parallax-img"
+                  src="/assets/screenshots/quick_deck_eq.png"
+                  alt="Quick Deck EQ Drawer"
+                  class="w-full will-change-transform"
+                  loading="lazy"
+                />
+              </div>
+            </SpotlightCard>
+          </div>
+
+          <div data-gsap="bento-card" class="lg:col-span-7">
+            <SpotlightCard client:visible className="h-full p-5">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h3 class="text-base font-bold">Battery Health &amp; Telemetry</h3>
+                  <p class="text-xs text-[var(--td-text-muted)]">Local SQLite telemetry tracking equivalent full cycles (EFC), discharge rate, and retention trends with honest confidence scoring.</p>
+                </div>
+              </div>
+              <div class="overflow-hidden rounded-xl border border-[var(--td-border)]">
+                <img
+                  data-gsap="parallax-img"
+                  src="/assets/screenshots/battery_health.png"
+                  alt="Battery Health Telemetry"
+                  class="w-full will-change-transform"
+                  loading="lazy"
+                />
+              </div>
+            </SpotlightCard>
+          </div>
+        </div>
+
+        <!-- Feature Pill Strip -->
+        <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div data-gsap="feature-card">
+            <SpotlightCard client:visible className="h-full p-4">
+              <div class="text-xs font-bold text-[var(--td-accent)]">Sandboxed Lua VM</div>
+              <p class="mt-1.5 text-xs text-[var(--td-text-muted)] leading-relaxed">
+                <code>os.execute</code>, <code>io</code>, and raw opcodes are stripped; 1.5s infinite-loop timeout &amp; 250ms hardware rate limit protect headsets.
+              </p>
+            </SpotlightCard>
+          </div>
+          <div data-gsap="feature-card">
+            <SpotlightCard client:visible className="h-full p-4">
+              <div class="text-xs font-bold text-[var(--td-accent)]">Serialized RFCOMM Bridge</div>
+              <p class="mt-1.5 text-xs text-[var(--td-text-muted)] leading-relaxed">
+                Single-worker FIFO executor + socket mutex keep polling, ANC toggles, and in-process Studio handoff completely race-free.
+              </p>
+            </SpotlightCard>
+          </div>
+          <div data-gsap="feature-card">
+            <SpotlightCard client:visible className="h-full p-4">
+              <div class="text-xs font-bold text-[var(--td-accent)]">Native OS Backends</div>
+              <p class="mt-1.5 text-xs text-[var(--td-text-muted)] leading-relaxed">
+                Win32 SetupAPI &amp; CoreAudio COM on Windows; BlueZ D-Bus, UPower, PipeWire, PulseAudio &amp; ALSA across Linux distros.
+              </p>
+            </SpotlightCard>
+          </div>
+          <div data-gsap="feature-card">
+            <SpotlightCard client:visible className="h-full p-4">
+              <div class="text-xs font-bold text-[var(--td-accent)]">30 JBL Profiles + TUI + CLI</div>
+              <p class="mt-1.5 text-xs text-[var(--td-text-muted)] leading-relaxed">
+                Capability-gated across Over-Ear, TWS Earbuds, and Speakers—verified offline by 500+ automated tests.
+              </p>
+            </SpotlightCard>
+          </div>
+        </div>
+      </section>
+
+      <!-- Install Section (Reading Stop #5) -->
+      <section id="install" data-reading-stop="05 · INSTALL" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
+        <div data-gsap="section-head" class="max-w-2xl mb-6">
+          <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">Quick Start</div>
+          <h2 class="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">Install in seconds on any Linux, Windows, or macOS</h2>
+          <p class="mt-2 text-sm text-[var(--td-text-muted)]">
+            Works out of the box with <code>uv</code>, <code>pip</code>, and <code>python3</code>. Use <code>--sim</code> anytime to explore without physical hardware.
+          </p>
+        </div>
+        <div data-gsap="install-reveal">
+          <InstallTabs client:visible />
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
