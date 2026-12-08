@@ -33,4 +33,5 @@ build/
 *.sqlite3
 jbl_device_diagnostic.json
 web/node_modules
+web/.astro/
 
