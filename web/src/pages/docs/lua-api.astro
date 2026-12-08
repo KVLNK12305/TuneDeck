@@ -1,0 +1,131 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+
+const starterLua = `-- ~/.config/tunedeck/init.lua (Linux/macOS)
+-- %APPDATA%\\tunedeck\\init.lua (Windows)
+
+sidebar = {
+  anchor = "bottom_left",
+  width = 360,
+  height = 520,
+  margin_left = 18,
+  margin_bottom = 18,
+  opacity = 0.96,
+  auto_show = false,
+  auto_hide = false,
+  auto_hide_on_blur = true,
+  caelestia_sync = true,
+  hotkey = "Ctrl+Alt+J",
+  hotkeys = {
+    ["Ctrl+Alt+N"] = "cycle_noise",
+    ["Ctrl+Alt+E"] = "cycle_eq",
+  },
+}
+
+theme = {
+  mode = "jbl", -- "jbl" | "caelestia" | "auto"
+}
+
+presets = {
+  { name = "Warm Vocal", bands = { 1, 2, 1, 0, 1, 3, 4, 3, 1, 0 } },
+  { name = "Late Night", bands = { -2, 0, 1, 2, 2, 1, 0, -1, -2, -3 } },
+}
+
+actions = {
+  {
+    id = "focus",
+    type = "button",
+    label = "Focus Mode",
+    subtitle = "ANC · Warm",
+    on_click = function()
+      tunedeck.set_noise("anc")
+      tunedeck.set_eq("Warm Vocal")
+      tunedeck.notify("TuneDeck", "Focus Mode enabled")
+    end,
+  },
+  {
+    id = "quick_chat",
+    type = "button",
+    label = "Quick Chat",
+    subtitle = "TalkThru · 25%",
+    on_click = function()
+      tunedeck.set_noise("talkthru")
+      tunedeck.set_volume(25)
+    end,
+  },
+}
+
+hooks = {
+  on_connect = function(dev)
+    tunedeck.notify("Connected", dev.name or "JBL Device")
+  end,
+  on_battery = function(level)
+    if level <= 15 then
+      tunedeck.notify("Low Battery", tostring(level) .. "% remaining")
+    end
+  end,
+  on_noise_mode = function(mode)
+    -- React cleanly to ANC / Ambient / TalkThru transitions
+  end,
+  on_disconnect = function(dev)
+    -- Cleanup or notification hook
+  end,
+}`;
+---
+
+<DocsLayout
+  title="Lua Scripting & Hooks"
+  description="Configure sidebar geometry, custom EQ presets, action tiles, and lifecycle hooks in init.lua."
+  active="lua"
+>
+  <h1>Lua Scripting &amp; Hooks</h1>
+  <p>
+    TuneDeck embeds a sandboxed Lua 5.4 runtime (<code>lupa</code>) configured via
+    <code>~/.config/tunedeck/init.lua</code> on Linux/macOS or
+    <code>%APPDATA%\tunedeck\init.lua</code> on Windows. Changes can be hot-reloaded at any time
+    with <code>Ctrl+R</code> or <code>F5</code> in the Quick Deck.
+  </p>
+
+  <h2>Configuration Tables</h2>
+  <ul>
+    <li>
+      <strong><code>sidebar</code>:</strong> Positioning and behavior (<code>anchor</code>,
+      <code>width</code>, <code>height</code>, <code>margin_left</code>,
+      <code>margin_bottom</code>, <code>opacity</code>, <code>auto_show</code>,
+      <code>auto_hide</code>, <code>auto_hide_on_blur</code>, <code>caelestia_sync</code>,
+      <code>hotkey</code>, <code>hotkeys</code>).
+    </li>
+    <li>
+      <strong><code>theme</code>:</strong> Visual palette selection and accent overrides.
+    </li>
+    <li>
+      <strong><code>presets</code>:</strong> Custom 10-band EQ curves appended alongside built-in
+      presets.
+    </li>
+    <li>
+      <strong><code>actions</code>:</strong> Interactive Quick Deck tiles supporting
+      <code>button</code>, <code>toggle</code>, and <code>slider</code> types.
+    </li>
+    <li>
+      <strong><code>hooks</code>:</strong> Event callbacks for <code>on_connect</code>,
+      <code>on_battery</code>, <code>on_noise_mode</code>, <code>on_disconnect</code>,
+      <code>on_eq_change</code>, <code>on_volume_change</code>, and <code>on_theme_change</code>.
+    </li>
+  </ul>
+
+  <h2>Sandboxed <code>tunedeck</code> API</h2>
+  <p>
+    Inside <code>actions</code> callbacks and lifecycle <code>hooks</code>, scripts call safe
+    high-level helpers on the <code>tunedeck</code> module:
+  </p>
+  <ul>
+    <li><code>tunedeck.set_noise(mode)</code> — switch between <code>anc</code>, <code>ambient</code>, <code>talkthru</code>, or <code>off</code></li>
+    <li><code>tunedeck.set_eq(name_or_bands)</code> — activate a preset by name or custom gain table</li>
+    <li><code>tunedeck.set_volume(pct)</code> — update normalized volume percentage</li>
+    <li><code>tunedeck.notify(title, message)</code> — dispatch a desktop notification</li>
+    <li><code>tunedeck.hypr_dispatch(...)</code> — restricted to allowlisted Hyprland dispatches (<code>notify</code>, <code>togglespecialworkspace</code>, <code>workspace</code>, <code>focuswindow</code>)</li>
+  </ul>
+
+  <h2>Starter <code>init.lua</code></h2>
+  <pre><code set:text={starterLua} /></pre>
+</DocsLayout>

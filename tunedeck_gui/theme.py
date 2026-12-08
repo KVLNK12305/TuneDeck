@@ -40,7 +40,7 @@ def build_app_stylesheet(pal: "SidebarPalette") -> str:
     """Build a polished Audio Studio QSS stylesheet from a resolved SidebarPalette."""
     return f"""
 QWidget {{
-    font-family: "Rubik", "Inter", "Segoe UI", "Roboto", sans-serif;
+    font-family: "Rubik", "Inter", "Segoe UI Variable", "Segoe UI", "Roboto", sans-serif;
     color: {pal.text_primary};
     background-color: transparent;
 }}
@@ -55,15 +55,16 @@ QScrollArea {{
     background: transparent;
 }}
 
-/* Cards & Containers (tonal surfaces matching Quick Deck) */
+/* Cards & Containers (shadcn / Radix hairline surfaces) */
 #cardFrame {{
     background-color: {pal.surface};
-    border: none;
-    border-radius: 20px;
+    border: 1px solid {pal.border};
+    border-radius: 18px;
 }}
 
 QFrame#cardFrameHover:hover {{
     background-color: {pal.surface_alt};
+    border-color: {pal.accent};
 }}
 
 /* Sleek Pill Switcher Tab Bar (zero native base hairline) */
@@ -85,22 +86,24 @@ QTabBar {{
 QTabBar::tab {{
     background: {pal.surface};
     color: {pal.text_secondary};
-    padding: 8px 20px;
+    padding: 7px 18px;
     margin: 12px 6px 2px 0px;
-    border-radius: 14px;
-    border: none;
+    border-radius: 12px;
+    border: 1px solid {pal.border};
     font-size: 12px;
     font-weight: 700;
 }}
 
 QTabBar::tab:selected {{
     background: {pal.accent};
+    border-color: {pal.accent};
     color: {pal.accent_text};
 }}
 
 QTabBar::tab:hover:!selected {{
     color: {pal.text_primary};
     background: {pal.hover};
+    border-color: {pal.accent};
 }}
 
 /* Pill & Capsule Buttons */
@@ -148,8 +151,8 @@ QPushButton#dangerButton:hover {{
 
 QPushButton#subtlePill {{
     background-color: {pal.surface_alt};
-    border: none;
-    border-radius: 14px;
+    border: 1px solid {pal.border};
+    border-radius: 12px;
     padding: 6px 12px;
     color: {pal.text_secondary};
     font-size: 11px;
@@ -158,19 +161,21 @@ QPushButton#subtlePill {{
 
 QPushButton#subtlePill:hover {{
     background-color: {pal.hover};
+    border-color: {pal.accent};
     color: {pal.text_primary};
 }}
 
 QPushButton#subtlePill:checked {{
     background-color: {pal.accent};
+    border-color: {pal.accent};
     color: {pal.accent_text};
 }}
 
 /* Segmented Buttons */
 QPushButton#segmentedItem {{
     background-color: {pal.surface_alt};
-    border: none;
-    border-radius: 12px;
+    border: 1px solid {pal.border};
+    border-radius: 11px;
     padding: 7px 14px;
     color: {pal.text_secondary};
     font-size: 12px;
@@ -180,12 +185,13 @@ QPushButton#segmentedItem {{
 QPushButton#segmentedItem:hover {{
     color: {pal.text_primary};
     background-color: {pal.hover};
+    border-color: {pal.accent};
 }}
 
 QPushButton#segmentedItemSelected {{
     background-color: {pal.accent};
-    border: none;
-    border-radius: 12px;
+    border: 1px solid {pal.accent};
+    border-radius: 11px;
     padding: 7px 14px;
     color: {pal.accent_text};
     font-size: 12px;

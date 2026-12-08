@@ -12,9 +12,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt
+from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -39,7 +39,8 @@ from PySide6.QtWidgets import (
 )
 
 from jblpc.lua_engine import LuaEngine
-from jblpc.protocol import NoiseMode
+from jblpc.models import SUPPORTED_MODELS
+from jblpc.protocol import EQPreset, NoiseMode
 from ..bridge import GuiControllerBridge
 from ..caelestia_theme import get_caelestia_scheme_path, resolve_sidebar_palette
 from ..theme import (
@@ -56,6 +57,7 @@ from ..widgets import (
     HealthPanelWidget,
     NoiseControlWidget,
 )
+from ..widgets.motion_ui import CommandItem, CommandPaletteDialog, SonnerToastStack
 
 
 def create_app_icon() -> QIcon:
@@ -87,12 +89,25 @@ def create_app_icon() -> QIcon:
 class MainWindow(QMainWindow):
     """Primary studio window with dynamic theming, Sound & EQ tabs, and Battery Analytics."""
 
-    def __init__(self, bridge: GuiControllerBridge, parent=None):
+    def __init__(
+        self,
+        bridge: GuiControllerBridge,
+        parent=None,
+        *,
+        standalone: bool = True,
+        on_deck_requested_cb: Optional[Callable[[], None]] = None,
+        on_closed_cb: Optional[Callable[[], None]] = None,
+    ):
         super().__init__(parent)
         self.bridge = bridge
+        self._standalone = standalone
+        self._on_deck_requested_cb = on_deck_requested_cb
+        self._on_closed_cb = on_closed_cb
         self._system_theme_sync = True
         self._lua_engine = LuaEngine()
         self.palette = resolve_sidebar_palette(caelestia_sync=True)
+        self.tray_icon = None
+        self.tray_battery_action = None
 
         self.setWindowTitle("TuneDeck — JBL Audio Studio")
         self.resize(1040, 920)
@@ -177,8 +192,9 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("TuneDeck Studio Ready")
 
-        # 4. System Tray
-        self._setup_system_tray(icon)
+        # 4. System Tray (skipped when hosted inside SidebarWindow so we never duplicate tray icons)
+        if self._standalone:
+            self._setup_system_tray(icon)
 
         # 5. Live Theme Watcher + Lua Presets
         self._setup_theme_watcher()
@@ -188,9 +204,17 @@ class MainWindow(QMainWindow):
         # 6. Wire Signals
         self._wire_signals()
 
-        # 7. Save shortcut
+        # 7. Shortcuts & Sonner Toast Stack
         save_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Save), self)
         save_shortcut.activated.connect(self._on_save_shortcut)
+
+        cmd_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        cmd_shortcut.activated.connect(self.open_command_palette)
+
+        self.toast_stack = SonnerToastStack(max_toasts=3, parent=self)
+        self.toast_stack.apply_palette(self.palette)
+        self.toast_stack.changed.connect(self._reposition_toasts)
+        self._reposition_toasts()
 
     @staticmethod
     def _scrollable(content: QWidget) -> QScrollArea:
@@ -211,16 +235,24 @@ class MainWindow(QMainWindow):
             watch.append(str(self._lua_engine.script_path))
         if watch:
             self._theme_watcher.addPaths(watch)
+        self._theme_reload_timer = QTimer(self)
+        self._theme_reload_timer.setSingleShot(True)
+        self._theme_reload_timer.setInterval(200)
+        self._theme_reload_timer.timeout.connect(self._reload_theme_and_presets)
         self._theme_watcher.fileChanged.connect(self._on_watched_file)
 
     def _on_watched_file(self, path: str) -> None:
         if os.path.exists(path) and path not in self._theme_watcher.files():
             self._theme_watcher.addPath(path)
-        self._apply_dynamic_theme()
-        self._load_lua_presets()
+        self._theme_reload_timer.start()
 
-    def _apply_dynamic_theme(self) -> None:
+    def _reload_theme_and_presets(self) -> None:
         snap = self._lua_engine.reload()
+        self._apply_dynamic_theme(snap=snap)
+        self._load_lua_presets(snap=snap)
+
+    def _apply_dynamic_theme(self, snap=None) -> None:
+        snap = snap or self._lua_engine.reload()
         self.palette = resolve_sidebar_palette(
             caelestia_sync=self._system_theme_sync and snap.sidebar.caelestia_sync,
             lua_overrides=snap.theme if self._system_theme_sync else None,
@@ -244,9 +276,11 @@ class MainWindow(QMainWindow):
             border=self.palette.border,
         )
         self.health_panel.apply_palette(self.palette)
+        if hasattr(self, "toast_stack"):
+            self.toast_stack.apply_palette(self.palette)
 
-    def _load_lua_presets(self) -> None:
-        snap = self._lua_engine.reload()
+    def _load_lua_presets(self, snap=None) -> None:
+        snap = snap or self._lua_engine.reload()
         if snap.ok and snap.presets:
             self.eq_widget.set_lua_presets(snap.presets, self.bridge.set_all_eq_bands)
 
@@ -255,6 +289,9 @@ class MainWindow(QMainWindow):
         self._apply_dynamic_theme()
 
     def _on_deck_requested(self) -> None:
+        if self._on_deck_requested_cb is not None:
+            self._on_deck_requested_cb()
+            return
         from ..sidebar_main import get_ipc_socket_path, send_ipc_command
 
         sock = get_ipc_socket_path()
@@ -317,11 +354,12 @@ class MainWindow(QMainWindow):
         self.device_bar.power_off_requested.connect(self.bridge.power_off)
         self.device_bar.theme_sync_toggled.connect(self._on_theme_sync_toggled)
         self.device_bar.deck_requested.connect(self._on_deck_requested)
+        self.device_bar.command_palette_requested.connect(self.open_command_palette)
 
         self.noise_control.mode_changed.connect(self.bridge.set_noise_mode)
         self.eq_widget.band_adjusted.connect(self.bridge.set_eq_band)
         self.eq_widget.preset_selected.connect(self.bridge.set_eq_preset)
-        self.eq_widget.save_requested.connect(lambda: self.bridge.save_eq_to_config(self.eq_widget.current_bands))
+        self.eq_widget.save_requested.connect(self._on_save_shortcut)
 
         self.health_panel.synthetic_requested.connect(self.bridge.generate_synthetic_history)
 
@@ -378,9 +416,13 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(f"Error: {error_msg}", 6000)
         if "EQ" in error_msg or "TUNEDECK_EXPERIMENTAL" in error_msg:
             self.eq_widget.set_notice(error_msg, is_error=True)
+        if hasattr(self, "toast_stack"):
+            self.toast_stack.push("Notice", error_msg, duration_ms=3400)
 
     def _on_power_off_completed(self):
         self.status_bar.showMessage("Device safely powered off", 8000)
+        if hasattr(self, "toast_stack"):
+            self.toast_stack.push("Power Off", "Device safely powered off")
         if self.tray_icon:
             self.tray_icon.showMessage(
                 "TuneDeck", "Device has powered off.", QSystemTrayIcon.MessageIcon.Information, 3000
@@ -389,6 +431,103 @@ class MainWindow(QMainWindow):
     def _on_save_shortcut(self):
         self.bridge.save_eq_to_config(self.eq_widget.current_bands)
         self.status_bar.showMessage("Equalizer curve saved to config.json", 4000)
+        if hasattr(self, "toast_stack"):
+            self.toast_stack.push("Saved EQ", "Equalizer curve written to config.json")
+
+    def _reposition_toasts(self) -> None:
+        if not hasattr(self, "toast_stack") or not self.toast_stack.isVisible():
+            return
+        w = 320
+        self.toast_stack.setFixedWidth(w)
+        self.toast_stack.adjustSize()
+        h = self.toast_stack.sizeHint().height()
+        sb_h = self.status_bar.height() if self.status_bar else 24
+        x = max(16, self.width() - w - 20)
+        y = max(72, self.height() - sb_h - h - 14)
+        self.toast_stack.setGeometry(x, y, w, h)
+        self.toast_stack.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._reposition_toasts()
+
+    def build_command_items(self) -> list[CommandItem]:
+        """Build cmdk command palette actions dynamically from current device & Lua config."""
+        items: list[CommandItem] = [
+            CommandItem("tab_sound", "Sound & EQ Studio", "Navigate", "View noise control & 10-band spline EQ", "sliders", callback=lambda: self.open_tab("sound")),
+            CommandItem("tab_health", "Battery Health & Analytics", "Navigate", "View cycle count & telemetry chart", "health", callback=lambda: self.open_tab("health")),
+            CommandItem("open_deck", "Toggle Quick Control Deck", "Deck", "Show or hide compact tray deck", "sparkles", callback=self._on_deck_requested),
+            CommandItem("save_eq", "Save EQ Curve", "Equalizer", "Persist active curve to config.json", "sliders", callback=self._on_save_shortcut),
+            CommandItem("toggle_theme", "Toggle System Theme Sync", "Theme", "Switch between desktop accent and JBL Onyx", "lua", callback=lambda: self.device_bar.theme_btn.toggle()),
+            CommandItem("toggle_sim", "Toggle Simulation Mode", "Device", "Switch between simulator and Bluetooth", "headphones", callback=lambda: self.device_bar.sim_check.toggle()),
+        ]
+        prof = self.bridge.current_profile
+        for mode, icon_k, ok in (
+            (NoiseMode.ANC, "anc", prof.has_anc),
+            (NoiseMode.AMBIENT_AWARE, "ambient", prof.has_ambient_aware),
+            (NoiseMode.TALKTHRU, "talkthru", prof.has_talkthru),
+            (NoiseMode.OFF, "off", True),
+        ):
+            if ok:
+                label = mode.name.replace("_", " ").title()
+                items.append(
+                    CommandItem(
+                        f"noise_{mode.name.lower()}",
+                        f"Noise Mode: {label}",
+                        "Noise",
+                        f"Switch {prof.display_name} to {label}",
+                        icon_k,
+                        callback=lambda m=mode: self.bridge.set_noise_mode(m),
+                    )
+                )
+        for preset in (EQPreset.FLAT, EQPreset.JAZZ, EQPreset.VOCAL, EQPreset.BASS, EQPreset.CLUB):
+            items.append(
+                CommandItem(
+                    f"eq_{preset.name.lower()}",
+                    f"EQ Preset: {preset.name.title()}",
+                    "Equalizer",
+                    "Apply built-in EQ curve",
+                    "music",
+                    callback=lambda p=preset: self.bridge.set_eq_preset(p),
+                )
+            )
+        snap = self._lua_engine.snapshot
+        for pre in snap.presets:
+            items.append(
+                CommandItem(
+                    f"lua_eq_{pre.id}",
+                    f"Lua Preset: {pre.name}",
+                    "Lua EQ",
+                    f"Trim {pre.headroom_db:.1f} dB",
+                    "lua",
+                    callback=lambda b=list(pre.bands), n=pre.name: (
+                        self.bridge.set_all_eq_bands(b),
+                        self.toast_stack.push(n, "Applied Lua EQ preset"),
+                    ),
+                )
+            )
+        for m in SUPPORTED_MODELS:
+            items.append(
+                CommandItem(
+                    f"model_{m.model_id}",
+                    m.display_name,
+                    "Models",
+                    m.category.value,
+                    "headphones",
+                    callback=lambda name=m.display_name: self.bridge.switch_model(name),
+                )
+            )
+        return items
+
+    def open_command_palette(self) -> None:
+        """Open the cmdk-inspired Ctrl+K command palette centered over Studio."""
+        dlg = CommandPaletteDialog(self.build_command_items(), self.palette, parent=self)
+        geo = self.geometry()
+        dlg.move(
+            geo.x() + max(0, (geo.width() - dlg.width()) // 2),
+            geo.y() + max(40, (geo.height() - dlg.height()) // 3),
+        )
+        dlg.exec()
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowActivate:
@@ -396,12 +535,40 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
 
     def closeEvent(self, event):
-        # Prompt Quick Deck daemon to reload updated config/reclaim RFCOMM cleanly
-        try:
-            from ..sidebar_main import get_ipc_socket_path, send_ipc_command
-            send_ipc_command("reload", get_ipc_socket_path())
-        except Exception:
-            pass
+        if hasattr(self, "_theme_reload_timer"):
+            self._theme_reload_timer.stop()
+        if hasattr(self, "toast_stack"):
+            self.toast_stack.clear_all()
+        if hasattr(self, "device_spotlight"):
+            self.device_spotlight.shutdown()
+        if self.tray_icon is not None:
+            self.tray_icon.hide()
+
+        # Disconnect bridge signals so closing a hosted window never leaves stale slots
+        # firing into destroyed widgets while SidebarWindow keeps the bridge alive.
+        for sig, slot in (
+            (self.bridge.signals.state_updated, self._on_state_updated),
+            (self.bridge.signals.health_updated, self._on_health_updated),
+            (self.bridge.signals.connection_changed, self._on_connection_changed),
+            (self.bridge.signals.error_occurred, self._on_error_occurred),
+            (self.bridge.signals.power_off_completed, self._on_power_off_completed),
+        ):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+
+        if self._standalone:
+            # Release RFCOMM synchronously BEFORE asking Quick Deck daemon to reclaim
+            if not self.bridge.simulate:
+                self.bridge.disconnect_and_wait(timeout=2.0)
+            try:
+                from ..sidebar_main import get_ipc_socket_path, send_ipc_command
+                send_ipc_command("reclaim", get_ipc_socket_path())
+            except Exception:
+                pass
+        elif self._on_closed_cb is not None:
+            self._on_closed_cb()
         super().closeEvent(event)
 
     def open_tab(self, tab_name: str) -> None:

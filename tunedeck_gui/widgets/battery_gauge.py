@@ -2,12 +2,13 @@
 Glowing Radial Battery Gauge Widget with Single-Unit and TWS Trio display modes.
 """
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from jblpc.models import DeviceCategory
 from ..caelestia_theme import SidebarPalette
+from .motion_ui import SpotlightCardFrame, animations_enabled
 from ..theme import (
     COLOR_ACCENT_GREEN,
     COLOR_ACCENT_RED,
@@ -34,12 +35,22 @@ class CircularDial(QWidget):
         self.label = label
         self.dial_size = size
         self.level: int = -1
+        self._anim_level: float = 0.0
         self.charging: bool = False
         self._accent = COLOR_JBL_ORANGE
         self._track = "#222530"
         self._text_primary = COLOR_TEXT_PRIMARY
         self._text_secondary = COLOR_TEXT_SECONDARY
         self.setFixedSize(size, size + 24)
+
+        self._arc_anim = QVariantAnimation(self)
+        self._arc_anim.setDuration(260)
+        self._arc_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._arc_anim.valueChanged.connect(self._on_arc_step)
+
+    def _on_arc_step(self, val) -> None:
+        self._anim_level = float(val)
+        self.update()
 
     def set_palette(self, pal: SidebarPalette):
         self._accent = pal.accent
@@ -49,9 +60,25 @@ class CircularDial(QWidget):
         self.update()
 
     def set_state(self, level: int, charging: bool = False):
+        prev_level = self.level
         self.level = level
         self.charging = charging
-        self.update()
+        target = float(min(100, max(0, level))) if level >= 0 else 0.0
+        if (
+            level >= 0
+            and animations_enabled()
+            and self.isVisible()
+            and prev_level != level
+        ):
+            start = float(min(100, max(0, prev_level))) if prev_level >= 0 else 0.0
+            self._arc_anim.stop()
+            self._arc_anim.setStartValue(start)
+            self._arc_anim.setEndValue(target)
+            self._arc_anim.start()
+        else:
+            self._arc_anim.stop()
+            self._anim_level = target
+            self.update()
 
     def _get_level_color(self, level: int) -> QColor:
         if level <= 15:
@@ -80,9 +107,9 @@ class CircularDial(QWidget):
 
         # Glow + Active Arc
         if self.level >= 0:
-            pct = min(100, max(0, self.level))
+            pct = min(100.0, max(0.0, self._anim_level))
             active_span = int(-270 * 16 * (pct / 100.0))
-            level_color = self._get_level_color(pct)
+            level_color = self._get_level_color(int(round(pct)))
 
             glow_col = QColor(level_color)
             glow_col.setAlpha(45)
@@ -107,7 +134,8 @@ class CircularDial(QWidget):
         painter.setFont(font)
 
         if self.level >= 0:
-            text = f"{self.level}%" + (" ⚡" if self.charging else "")
+            shown = int(round(self._anim_level)) if self._arc_anim.state() == QVariantAnimation.State.Running else self.level
+            text = f"{shown}%" + (" ⚡" if self.charging else "")
         else:
             text = "──"
 
@@ -124,11 +152,11 @@ class CircularDial(QWidget):
         painter.end()
 
 
-class BatteryGaugeWidget(QWidget):
+class BatteryGaugeWidget(SpotlightCardFrame):
     """Battery status panel switching automatically between Single and TWS Trio rings."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(radius=18, parent=parent)
         self.setObjectName("cardFrame")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
@@ -171,6 +199,7 @@ class BatteryGaugeWidget(QWidget):
         self._main_layout.addStretch()
 
     def apply_palette(self, pal: SidebarPalette):
+        self.apply_spotlight_palette(pal)
         self.title_lbl.setStyleSheet(
             f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 1px;"
         )

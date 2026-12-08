@@ -2,30 +2,27 @@
 Thread-safe controller bridge for TuneDeck GUI.
 
 Connects PySide6 event loop to the underlying HeadsetController and SQLite
-BatteryHealthTracker without blocking the UI thread.
+BatteryHealthTracker without blocking the UI thread, serializing all RFCOMM
+and controller I/O through a single dedicated worker to prevent socket races.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
-import time
 from typing import Optional
 
 from PySide6.QtCore import QObject, Signal, QTimer
 
 from jblpc.controller import HeadsetController, HeadsetState
-from jblpc.protocol import NoiseMode, EQPreset, save_config, load_config
-from jblpc.models import (
-    DeviceProfile,
-    SUPPORTED_MODELS,
-    match_device_profile,
-    get_profile_by_id,
+from jblpc.protocol import (
+    EQPreset,
+    NoiseMode,
+    get_active_jbl_device,
+    load_config,
+    save_config,
 )
-from jblpc.health import DeviceHealthReport, BatteryHealthTracker, generate_synthetic_history
-from jblpc.exceptions import (
-    BluetoothAdapterError,
-    DeviceNotPairedError,
-    ConnectionError as JBLConnectionError,
-    UnsupportedCommandError,
-)
+from jblpc.models import DeviceProfile
+from jblpc.health import BatteryHealthTracker, generate_synthetic_history
+from jblpc.exceptions import UnsupportedCommandError
 
 
 DEFAULT_SIM_MODEL = "JBL Tune 770NC"
@@ -38,11 +35,13 @@ class ControllerSignals(QObject):
     connection_changed = Signal(bool, str)      # is_connected, message
     error_occurred = Signal(str)                # error string
     power_off_completed = Signal()              # notification of power-off
+    handoff_ready = Signal(str)                 # tab name after clean RFCOMM release
 
 
 class GuiControllerBridge(QObject):
     """
     Coordinates headset actions, background polling, and Qt signal emissions.
+    All hardware / controller operations run sequentially on a single worker thread.
     """
     _req_start_poll = Signal(int)
     _req_stop_poll = Signal()
@@ -69,23 +68,32 @@ class GuiControllerBridge(QObject):
         self._req_start_poll.connect(self._poll_timer.start)
         self._req_stop_poll.connect(self._poll_timer.stop)
         self._lock = threading.RLock()
-        self._workers: list[threading.Thread] = []
+        # Single-worker FIFO executor ensures poll ticks, connect/disconnect, and user
+        # commands never touch the RFCOMM socket or frame buffer concurrently.
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tunedeck-ctrl")
+        self._shutting_down = False
+        self._poll_in_flight = False
+        self._hotplug_in_flight = False
 
     def _spawn(self, target):
-        """Run target on a worker thread that shutdown() can wait for."""
-        t = threading.Thread(target=target, daemon=True)
+        """Queue target on the serialized controller worker so RFCOMM I/O never races."""
         with self._lock:
-            self._workers = [w for w in self._workers if w.is_alive()]
-            self._workers.append(t)
-        t.start()
+            if self._shutting_down:
+                return
+            self._executor.submit(self._run_guarded, target)
+
+    def _run_guarded(self, target):
+        with self._lock:
+            if self._shutting_down:
+                return
+        target()
 
     def shutdown(self, timeout: float = 3.0):
-        """Stop polling and wait for in-flight workers, so none emit into destroyed Qt objects."""
+        """Stop polling and drain the controller worker cleanly before Qt teardown."""
         self._poll_timer.stop()
         with self._lock:
-            workers = list(self._workers)
-        for t in workers:
-            t.join(timeout)
+            self._shutting_down = True
+        self._executor.shutdown(wait=True)
 
     @property
     def controller(self) -> HeadsetController:
@@ -102,9 +110,6 @@ class GuiControllerBridge(QObject):
                 simulate=True,
                 model=self.sim_model or DEFAULT_SIM_MODEL,
             )
-        # Hardware: an explicit address wins; otherwise bt_address=None lets the
-        # controller discover the connected/paired JBL device and pick the profile
-        # from its broadcast name (unless the user chose a model with --model).
         return HeadsetController(
             bt_address=self.address or None,
             simulate=False,
@@ -135,7 +140,7 @@ class GuiControllerBridge(QObject):
                 cfg["bluetooth_address"] = address
                 save_config(cfg)
         except Exception:
-            pass  # Remembering the address is a convenience only
+            pass
 
     @property
     def current_state(self) -> HeadsetState:
@@ -151,7 +156,7 @@ class GuiControllerBridge(QObject):
             self.connect_device()
 
     def connect_device(self):
-        """Initiate connection in a worker thread."""
+        """Initiate connection on the serialized worker."""
         def _worker():
             try:
                 self._connect_and_report()
@@ -161,9 +166,37 @@ class GuiControllerBridge(QObject):
 
         self._spawn(_worker)
 
+    def probe_and_connect_async(self):
+        """Discover an active hardware JBL device off the UI thread and connect if present."""
+        with self._lock:
+            if self._shutting_down or self._hotplug_in_flight:
+                return
+            self._hotplug_in_flight = True
+
+        def _worker():
+            try:
+                if self.simulate or self.controller.connected:
+                    return
+                dev = get_active_jbl_device()
+                if dev and dev.get("connected") and dev.get("address"):
+                    addr = dev["address"]
+                    with self._lock:
+                        if self.address != addr or not self.controller.state.bt_address:
+                            self.address = addr
+                            self._controller = self._new_controller()
+                    self._connect_and_report()
+            except Exception:
+                pass
+            finally:
+                with self._lock:
+                    self._hotplug_in_flight = False
+
+        self._spawn(_worker)
+
     def disconnect_device(self):
         """Disconnect and stop polling."""
         self._stop_polling()
+
         def _worker():
             try:
                 self.controller.disconnect()
@@ -174,8 +207,48 @@ class GuiControllerBridge(QObject):
 
         self._spawn(_worker)
 
+    def disconnect_and_wait(self, timeout: float = 2.0) -> None:
+        """Disconnect on the serialized worker and wait until RFCOMM is closed."""
+        self._stop_polling()
+        done = threading.Event()
+
+        def _worker():
+            try:
+                if self.controller.connected:
+                    self.controller.disconnect()
+                    self.signals.connection_changed.emit(False, "Disconnected")
+                    self.signals.state_updated.emit(self.controller.state)
+            except Exception:
+                pass
+            finally:
+                done.set()
+
+        # Wait synchronously so standalone callers don't spawn a second RFCOMM owner
+        # before the socket handle is actually closed on this thread.
+        with self._lock:
+            if self._shutting_down:
+                return
+            self._executor.submit(self._run_guarded, _worker)
+        done.wait(timeout=timeout)
+
+    def request_handoff(self, tab: str = "sound"):
+        """Release the RFCOMM socket cleanly before notifying the UI to spawn the studio app."""
+        self._stop_polling()
+
+        def _worker():
+            try:
+                if self.controller.connected and not self.simulate:
+                    self.controller.disconnect()
+                    self.signals.connection_changed.emit(False, "Disconnected")
+                    self.signals.state_updated.emit(self.controller.state)
+            except Exception:
+                pass
+            self.signals.handoff_ready.emit(tab)
+
+        self._spawn(_worker)
+
     def switch_model(self, model_name: str):
-        """Switch device model profile (in simulation mode)."""
+        """Switch device model profile."""
         def _worker():
             with self._lock:
                 self._stop_polling()
@@ -183,7 +256,7 @@ class GuiControllerBridge(QObject):
                     self._controller.disconnect()
                 self.sim_model = model_name
                 if not self.simulate:
-                    self.hw_model = model_name  # user override of the detected profile
+                    self.hw_model = model_name
                 self._controller = self._new_controller()
                 self._connect_and_report(f"Loaded {model_name}")
 
@@ -193,6 +266,7 @@ class GuiControllerBridge(QObject):
         """Toggle between hardware connection and simulator."""
         if self.simulate == enabled:
             return
+
         def _worker():
             with self._lock:
                 self._stop_polling()
@@ -326,16 +400,25 @@ class GuiControllerBridge(QObject):
         self._req_stop_poll.emit()
 
     def _on_poll_tick(self):
-        """Periodic telemetry polling on the timer."""
-        if not self.controller.state.connected:
-            return
+        """Periodic telemetry polling on the timer (non-overlapping)."""
+        with self._lock:
+            if self._shutting_down or self._poll_in_flight:
+                return
+            if not self.controller.state.connected:
+                return
+            self._poll_in_flight = True
+
         def _worker():
             try:
-                self.controller.poll_battery()
-                self.signals.state_updated.emit(self.controller.state)
-                self._update_health()
+                if self.controller.state.connected:
+                    self.controller.poll_battery()
+                    self.signals.state_updated.emit(self.controller.state)
+                    self._update_health()
             except Exception:
                 pass
+            finally:
+                with self._lock:
+                    self._poll_in_flight = False
 
         self._spawn(_worker)
 

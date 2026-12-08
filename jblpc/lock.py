@@ -56,7 +56,7 @@ class SingleInstanceLock:
                 self.lock_path = Path(tempfile.gettempdir()) / "jblpc" / self.lock_path.name
                 self.lock_path.parent.mkdir(parents=True, exist_ok=True)
 
-            self._file = open(self.lock_path, "w+")
+            self._file = open(self.lock_path, "w+", encoding="utf-8")
             if fcntl:
                 fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             elif msvcrt:

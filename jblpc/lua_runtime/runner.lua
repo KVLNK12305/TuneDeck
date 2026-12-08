@@ -194,6 +194,22 @@ if not mode or not script_path then
     os.exit(1)
 end
 
+-- Read payloads from stdin when invoked with --stdin to bypass Windows ANSI argv limits.
+if event_or_state_arg == '--stdin' then
+    local stdin_raw = io.read('*a') or ''
+    local nl = stdin_raw:find('\n', 1, true)
+    if mode == 'inspect' then
+        event_or_state_arg = stdin_raw
+        state_arg = nil
+    elseif nl then
+        event_or_state_arg = stdin_raw:sub(1, nl - 1)
+        state_arg = stdin_raw:sub(nl + 1)
+    else
+        event_or_state_arg = stdin_raw
+        state_arg = '{}'
+    end
+end
+
 local user_state = {}
 local state_patch = {}
 local state_dirty = false
@@ -275,7 +291,7 @@ local tunedeck_api = {
 }
 
 -- Sandboxed require(): allows local helper modules only under <script_dir>/lua/*.lua
-local script_dir = script_path:match('^(.+)/[^/]+$') or '.'
+local script_dir = script_path:match('^(.+)[/\\][^/\\]+$') or '.'
 local loaded_modules = {}
 local safe_env
 
@@ -298,6 +314,8 @@ local function safe_require(modname)
     end
     local src = f:read('*a')
     f:close()
+    -- Strip UTF-8 BOM if present (e.g. files written by Windows PowerShell 5.1)
+    src = src:gsub('^\239\187\191', '')
     local chunk, load_err
     if setfenv then
         chunk, load_err = loadstring(src, '@' .. mod_path)
@@ -349,6 +367,8 @@ local function load_sandboxed(filepath)
     end
     local src = f:read('*a')
     f:close()
+    -- Strip UTF-8 BOM if present (e.g. files written by Windows PowerShell 5.1)
+    src = src:gsub('^\239\187\191', '')
 
     local chunk, load_err
     if setfenv then

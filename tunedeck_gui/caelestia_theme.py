@@ -219,7 +219,7 @@ def build_sidebar_stylesheet(pal: SidebarPalette, opacity: float = 0.96, roundin
 
     return f"""
 QWidget {{
-    font-family: "Rubik", "JetBrainsMono Nerd Font", "Inter", "Noto Sans", sans-serif;
+    font-family: "Rubik", "Inter", "Segoe UI Variable", "Segoe UI", "Noto Sans", sans-serif;
     color: {pal.text_primary};
     background-color: transparent;
 }}
@@ -232,7 +232,7 @@ QWidget {{
 
 #cardFrame {{
     background-color: {pal.surface};
-    border: none;
+    border: 1px solid {pal.border};
     border-radius: {max(12, rounding - 6)}px;
 }}
 

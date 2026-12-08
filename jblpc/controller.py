@@ -149,10 +149,10 @@ class HeadsetController:
         model_name = model or model_id
         explicit_empty = (bt_address == "")
 
-        # 1. Dynamic active JBL device discovery (no hardcoded MACs)
+        # Only auto-discover when bt_address is None; an explicit MAC (even invalid) must be honored.
         active_dev = None
         self._discovery_error: Optional[str] = None
-        if not simulate and not explicit_empty:
+        if not simulate and bt_address is None:
             try:
                 active_dev = get_active_jbl_device()
                 # Prioritize currently connected JBL device over static/cached address

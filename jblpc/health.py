@@ -10,6 +10,7 @@ local SQLite database and derives:
   - Explicit confidence levels ('low', 'medium', 'high')
 """
 
+from contextlib import contextmanager
 import os
 import sys
 import sqlite3
@@ -74,7 +75,8 @@ class BatteryHealthTracker:
 
     def __init__(self, db_path: Optional[Union[str, Path]] = None):
         if db_path is None:
-            self.db_path = DEFAULT_DB_PATH
+            # Resolve dynamically so runtime XDG_DATA_HOME / test isolation overrides apply.
+            self.db_path = get_data_dir() / "health.db"
         else:
             self.db_path = Path(db_path)
 
@@ -93,10 +95,20 @@ class BatteryHealthTracker:
         conn.row_factory = sqlite3.Row
         return conn
 
+    @contextmanager
+    def _db(self):
+        """Transaction + deterministic close (required on Windows before file rename/backup)."""
+        conn = self._get_connection()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_db(self):
         """Initialize database schema."""
         try:
-            with self._get_connection() as conn:
+            with self._db() as conn:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS battery_readings (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,7 +129,7 @@ class BatteryHealthTracker:
                 if self.db_path.exists():
                     backup = self.db_path.with_suffix(f".db.corrupt.{int(time.time())}")
                     self.db_path.rename(backup)
-                with self._get_connection() as conn:
+                with self._db() as conn:
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS battery_readings (
                             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,7 +166,7 @@ class BatteryHealthTracker:
             timestamp = time.time()
 
         try:
-            with self._get_connection() as conn:
+            with self._db() as conn:
                 # Avoid exact duplicate readings within 2 seconds
                 cur = conn.cursor()
                 cur.execute("""
@@ -203,7 +215,7 @@ class BatteryHealthTracker:
     ) -> list[dict]:
         """Fetch chronological readings for a device component."""
         try:
-            with self._get_connection() as conn:
+            with self._db() as conn:
                 query = """
                     SELECT timestamp, percent, charging_state
                     FROM battery_readings
@@ -220,7 +232,7 @@ class BatteryHealthTracker:
     def get_components_for_device(self, device_id: str) -> list[str]:
         """Return list of distinct components recorded for a device."""
         try:
-            with self._get_connection() as conn:
+            with self._db() as conn:
                 rows = conn.execute("""
                     SELECT DISTINCT component FROM battery_readings
                     WHERE device_id = ?

@@ -3,229 +3,433 @@
     "documented_scenarios": 20,
     "verified_by": "pytest -m fault (tests/test_fault_injection.py)",
     "bare_except_count": 0,
-    "swallowed_exceptions_count": 37
+    "swallowed_exceptions_count": 71
   },
   "ast_scan": {
     "bare_excepts": [],
     "swallowed_exceptions": [
       {
-        "file": "jblpc/__main__.py",
-        "line": 73,
-        "type": "Exception",
-        "description": "swallowed with pass statement"
-      },
-      {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 726,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/controller.py",
-        "line": 502,
+        "file": "jblpc\\controller.py",
+        "line": 515,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/controller.py",
-        "line": 178,
+        "file": "jblpc\\controller.py",
+        "line": 180,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/controller.py",
-        "line": 355,
+        "file": "jblpc\\controller.py",
+        "line": 368,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/controller.py",
-        "line": 364,
+        "file": "jblpc\\controller.py",
+        "line": 377,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 777,
+        "file": "jblpc\\lua_engine.py",
+        "line": 200,
+        "type": "OSError",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\lua_engine.py",
+        "line": 601,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 928,
+        "file": "jblpc\\lua_engine.py",
+        "line": 612,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 944,
+        "file": "jblpc\\lua_engine.py",
+        "line": 630,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 631,
+        "file": "jblpc\\protocol.py",
+        "line": 536,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 712,
+        "file": "jblpc\\protocol.py",
+        "line": 830,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 798,
+        "file": "jblpc\\protocol.py",
+        "line": 1026,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 844,
+        "file": "jblpc\\protocol.py",
+        "line": 1042,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 895,
+        "file": "jblpc\\protocol.py",
+        "line": 662,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 656,
+        "file": "jblpc\\protocol.py",
+        "line": 684,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 910,
+        "file": "jblpc\\protocol.py",
+        "line": 765,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 710,
+        "file": "jblpc\\protocol.py",
+        "line": 847,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 743,
+        "file": "jblpc\\protocol.py",
+        "line": 866,
         "type": "Exception",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\protocol.py",
+        "line": 905,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 927,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 969,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 993,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 709,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 1008,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 763,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 796,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 460,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 279,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 294,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 311,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 324,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 361,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 371,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 378,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 414,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 422,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 429,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 254,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 264,
+        "type": "ValueError",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 340,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 392,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 239,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 234,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\__main__.py",
+        "line": 83,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\drivers\\airoha_race.py",
+        "line": 162,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 238,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 261,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 154,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 152,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 198,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 334,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 227,
+        "type": "Exception",
+        "description": "swallowed with pass statement"
+      },
+      {
+        "file": "jblpc\\tui\\app.py",
         "line": 432,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 514,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 834,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 845,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 850,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 855,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 861,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 868,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 875,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 880,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 885,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 908,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 962,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 973,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 984,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 995,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 204,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 900,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 463,
         "type": "NoMatches",
         "description": "swallowed with pass statement"
@@ -233,307 +437,472 @@
     ],
     "handled_handlers": [
       {
-        "file": "jblpc/__main__.py",
-        "line": 83,
-        "type": "KeyboardInterrupt"
-      },
-      {
-        "file": "jblpc/__main__.py",
-        "line": 85,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 290,
         "type": "OSError"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 769,
         "type": "KeyboardInterrupt"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 772,
         "type": "(ConfigError, BluetoothAdapterError, DeviceNotPairedError, JBLConnectionError, ProtocolError, UnsupportedCommandError, InstanceLockError)"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 783,
         "type": "Exception"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 483,
         "type": "ValueError"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 680,
         "type": "ValueError"
       },
       {
-        "file": "jblpc/cli.py",
+        "file": "jblpc\\cli.py",
         "line": 692,
         "type": "ValueError"
       },
       {
-        "file": "jblpc/lock.py",
+        "file": "jblpc\\controller.py",
+        "line": 198,
+        "type": "(ConfigError, ValueError, KeyError)"
+      },
+      {
+        "file": "jblpc\\controller.py",
+        "line": 324,
+        "type": "BluetoothAdapterError"
+      },
+      {
+        "file": "jblpc\\controller.py",
+        "line": 748,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\controller.py",
+        "line": 167,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\controller.py",
+        "line": 255,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 85,
+        "type": "OSError"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 126,
+        "type": "sqlite3.DatabaseError"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 185,
+        "type": "sqlite3.DatabaseError"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 229,
+        "type": "sqlite3.DatabaseError"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 242,
+        "type": "sqlite3.DatabaseError"
+      },
+      {
+        "file": "jblpc\\health.py",
+        "line": 147,
+        "type": "(sqlite3.DatabaseError, OSError)"
+      },
+      {
+        "file": "jblpc\\lock.py",
         "line": 15,
         "type": "ImportError"
       },
       {
-        "file": "jblpc/lock.py",
+        "file": "jblpc\\lock.py",
         "line": 20,
         "type": "ImportError"
       },
       {
-        "file": "jblpc/lock.py",
-        "line": 62,
+        "file": "jblpc\\lock.py",
+        "line": 69,
         "type": "(IOError, OSError)"
       },
       {
-        "file": "jblpc/lock.py",
-        "line": 81,
+        "file": "jblpc\\lock.py",
+        "line": 53,
         "type": "OSError"
       },
       {
-        "file": "jblpc/lock.py",
-        "line": 87,
+        "file": "jblpc\\lock.py",
+        "line": 88,
         "type": "OSError"
       },
       {
-        "file": "jblpc/lock.py",
-        "line": 66,
+        "file": "jblpc\\lock.py",
+        "line": 94,
         "type": "OSError"
       },
       {
-        "file": "jblpc/controller.py",
-        "line": 196,
-        "type": "(ConfigError, ValueError, KeyError)"
-      },
-      {
-        "file": "jblpc/controller.py",
-        "line": 311,
-        "type": "BluetoothAdapterError"
-      },
-      {
-        "file": "jblpc/controller.py",
-        "line": 729,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/controller.py",
-        "line": 165,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/controller.py",
-        "line": 242,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 306,
+        "file": "jblpc\\lock.py",
+        "line": 73,
         "type": "OSError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 540,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 577,
-        "type": "Exception"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 589,
-        "type": "FileNotFoundError"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 591,
+        "file": "jblpc\\lua_engine.py",
+        "line": 275,
         "type": "subprocess.TimeoutExpired"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 607,
-        "type": "(OSError, subprocess.SubprocessError)"
+        "file": "jblpc\\lua_engine.py",
+        "line": 277,
+        "type": "OSError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 667,
-        "type": "(subprocess.TimeoutExpired, FileNotFoundError)"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 745,
-        "type": "subprocess.TimeoutExpired"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 823,
-        "type": "subprocess.TimeoutExpired"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 867,
-        "type": "subprocess.TimeoutExpired"
-      },
-      {
-        "file": "jblpc/protocol.py",
-        "line": 286,
+        "file": "jblpc\\lua_engine.py",
+        "line": 287,
         "type": "json.JSONDecodeError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 288,
+        "file": "jblpc\\lua_engine.py",
+        "line": 186,
+        "type": "(OSError, json.JSONDecodeError)"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 307,
         "type": "OSError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 368,
-        "type": "PermissionError"
+        "file": "jblpc\\protocol.py",
+        "line": 573,
+        "type": "Exception"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 372,
-        "type": "ConnectionRefusedError"
+        "file": "jblpc\\protocol.py",
+        "line": 610,
+        "type": "Exception"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 376,
-        "type": "(socket.timeout, TimeoutError)"
+        "file": "jblpc\\protocol.py",
+        "line": 622,
+        "type": "FileNotFoundError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 380,
-        "type": "(OSError, socket.error)"
+        "file": "jblpc\\protocol.py",
+        "line": 624,
+        "type": "subprocess.TimeoutExpired"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 403,
-        "type": "(OSError, socket.error)"
+        "file": "jblpc\\protocol.py",
+        "line": 640,
+        "type": "(OSError, subprocess.SubprocessError)"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 629,
+        "file": "jblpc\\protocol.py",
+        "line": 720,
+        "type": "(subprocess.TimeoutExpired, FileNotFoundError)"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 798,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 891,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 950,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 287,
+        "type": "json.JSONDecodeError"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 289,
+        "type": "OSError"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 660,
         "type": "BluetoothAdapterError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 178,
+        "file": "jblpc\\protocol.py",
+        "line": 682,
+        "type": "BluetoothAdapterError"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 179,
         "type": "ValueError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 390,
-        "type": "OSError"
+        "file": "jblpc\\protocol.py",
+        "line": 376,
+        "type": "PermissionError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 433,
-        "type": "socket.timeout"
+        "file": "jblpc\\protocol.py",
+        "line": 380,
+        "type": "ConnectionRefusedError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 436,
+        "file": "jblpc\\protocol.py",
+        "line": 384,
+        "type": "(socket.timeout, TimeoutError)"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 388,
         "type": "(OSError, socket.error)"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 638,
+        "file": "jblpc\\protocol.py",
+        "line": 413,
+        "type": "(OSError, socket.error)"
+      },
+      {
+        "file": "jblpc\\protocol.py",
+        "line": 691,
         "type": "Exception"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 654,
+        "file": "jblpc\\protocol.py",
+        "line": 707,
         "type": "BluetoothAdapterError"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 807,
+        "file": "jblpc\\protocol.py",
+        "line": 875,
         "type": "Exception"
       },
       {
-        "file": "jblpc/protocol.py",
-        "line": 853,
+        "file": "jblpc\\protocol.py",
+        "line": 936,
         "type": "Exception"
       },
       {
-        "file": "jblpc/health.py",
-        "line": 106,
-        "type": "sqlite3.DatabaseError"
+        "file": "jblpc\\protocol.py",
+        "line": 399,
+        "type": "OSError"
       },
       {
-        "file": "jblpc/health.py",
-        "line": 165,
-        "type": "sqlite3.DatabaseError"
+        "file": "jblpc\\protocol.py",
+        "line": 445,
+        "type": "socket.timeout"
       },
       {
-        "file": "jblpc/health.py",
-        "line": 209,
-        "type": "sqlite3.DatabaseError"
+        "file": "jblpc\\protocol.py",
+        "line": 448,
+        "type": "(OSError, socket.error)"
       },
       {
-        "file": "jblpc/health.py",
-        "line": 222,
-        "type": "sqlite3.DatabaseError"
+        "file": "jblpc\\system_audio.py",
+        "line": 101,
+        "type": "Exception"
       },
       {
-        "file": "jblpc/health.py",
-        "line": 127,
-        "type": "(sqlite3.DatabaseError, OSError)"
+        "file": "jblpc\\system_audio.py",
+        "line": 112,
+        "type": "Exception"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\system_audio.py",
+        "line": 241,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 351,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\system_audio.py",
+        "line": 406,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\__main__.py",
+        "line": 93,
+        "type": "KeyboardInterrupt"
+      },
+      {
+        "file": "jblpc\\__main__.py",
+        "line": 95,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 66,
+        "type": "FileNotFoundError"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 70,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 89,
+        "type": "(OSError, subprocess.SubprocessError)"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 200,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 282,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 299,
+        "type": "subprocess.TimeoutExpired"
+      },
+      {
+        "file": "jblpc\\platform\\bluez_subprocess.py",
+        "line": 315,
+        "type": "(subprocess.TimeoutExpired, FileNotFoundError)"
+      },
+      {
+        "file": "jblpc\\platform\\discovery.py",
+        "line": 23,
+        "type": "ImportError"
+      },
+      {
+        "file": "jblpc\\platform\\discovery.py",
+        "line": 33,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\discovery.py",
+        "line": 46,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\discovery.py",
+        "line": 62,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 28,
+        "type": "ImportError"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 173,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 259,
+        "type": "RuntimeError"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 290,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\linux_dbus.py",
+        "line": 271,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 197,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 235,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 252,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 266,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\platform\\windows_bt.py",
+        "line": 304,
+        "type": "Exception"
+      },
+      {
+        "file": "jblpc\\tui\\app.py",
         "line": 154,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 174,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 258,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 354,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 412,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 520,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 545,
         "type": "Exception"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 558,
         "type": "NoMatches"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 806,
         "type": "(AttributeError, ValueError)"
       },
       {
-        "file": "jblpc/tui/app.py",
+        "file": "jblpc\\tui\\app.py",
         "line": 932,
         "type": "Exception"
       }

@@ -1,0 +1,112 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Overview"
+  description="Architecture, supported interfaces, and JBL hardware coverage in TuneDeck."
+  active="overview"
+>
+  <h1>TuneDeck Documentation</h1>
+  <p>
+    <strong>TuneDeck</strong> is a cross-platform desktop controller, quick-access audio deck, and
+    10-band parametric EQ studio for JBL Bluetooth headphones, TWS earbuds, and speakers — built
+    with Python, PySide6 (Qt6), Textual, and a sandboxed Lua 5.4 runtime.
+  </p>
+
+  <blockquote>
+    <strong>Zero cloud account required:</strong> TuneDeck communicates locally over standard
+    Bluetooth RFCOMM / GATT / OS stack interfaces and stores all presets, battery telemetry logs,
+    and Lua automation locally on your machine.
+  </blockquote>
+
+  <h2>Four Synchronized Interfaces</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Interface</th>
+        <th>Entry Point</th>
+        <th>Designed For</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Quick Deck (Sidebar)</strong></td>
+        <td><code>tunedeck-sidebar</code></td>
+        <td>
+          Frameless glassmorphic quick-control drawer (<code>Ctrl+Alt+J</code> on Windows,
+          <code>SUPER+J</code> on Hyprland) with battery telemetry, volume, noise modes, EQ curve
+          switcher, and custom Lua action pills.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Audio Studio (Full GUI)</strong></td>
+        <td><code>tunedeck-gui</code></td>
+        <td>
+          Full desktop window featuring a smooth Catmull-Rom 10-band EQ spline canvas, headroom
+          protection, per-app / system audio mixer, and battery health analytics.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Textual TUI</strong></td>
+        <td><code>tunedeck-tui</code></td>
+        <td>
+          Interactive terminal user interface over SSH, tiling window managers, or headless Linux
+          setups.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Scriptable CLI</strong></td>
+        <td><code>tunedeck</code> / <code>jblpc</code></td>
+        <td>
+          Subcommands for status checks, noise-control toggling, EQ preset switching, battery probe
+          diagnostics, and scripting.
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Hardware Scope &amp; Model Profiles</h2>
+  <p>
+    TuneDeck ships with <strong>30 model capability profiles</strong> spanning over-ear ANC
+    headphones (such as <code>JBL Tune 770NC</code>), true-wireless earbuds (such as
+    <code>JBL Tune 230NC TWS</code>), and portable speakers (such as <code>JBL Flip 6</code>).
+  </p>
+  <ul>
+    <li>
+      <strong>Transport &amp; Protocol Isolation:</strong> Hardware communication uses rate-limited,
+      lock-guarded commands so Quick Deck, Audio Studio, and Lua hooks stay synchronized without
+      overlapping writes.
+    </li>
+    <li>
+      <strong>Theme Synchronization:</strong> Switch between <em>JBL Onyx</em> and
+      <em>Caelestia</em> themes — or sync automatically with Caelestia / Hyprland color palettes on
+      Linux.
+    </li>
+    <li>
+      <strong>Cross-Platform Storage:</strong> Configs and local Lua scripts live under
+      <code>~/.config/tunedeck/</code> on Linux/macOS and <code>%APPDATA%\tunedeck\</code> on
+      Windows.
+    </li>
+  </ul>
+
+  <h2>Next Steps</h2>
+  <ul>
+    <li>
+      <a href="/docs/install">Installation &amp; Setup</a> — install via <code>uv</code>,
+      <code>scripts\install-windows.ps1</code>, or Hyprland/Caelestia setup scripts.
+    </li>
+    <li>
+      <a href="/docs/shortcuts">Shortcuts &amp; Mappings</a> — configure global hotkeys and learn
+      Quick Deck, Studio, and TUI bindings.
+    </li>
+    <li>
+      <a href="/docs/lua-api">Lua Scripting &amp; Hooks</a> — customize layout, presets, action
+      tiles, and hardware event hooks in <code>init.lua</code>.
+    </li>
+    <li>
+      <a href="/docs/safety">Hardware Safety &amp; Battery</a> — understand the Lua sandbox,
+      <code>TUNEDECK_EXPERIMENTAL=1</code>, and battery telemetry limits.
+    </li>
+  </ul>
+</DocsLayout>

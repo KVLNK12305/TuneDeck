@@ -12,19 +12,33 @@ Caelestia's bottom-left tray — not an individual application window:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeyEvent, QPainter, QPen, QPixmap
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QFileSystemWatcher,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeyEvent, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -66,7 +80,9 @@ from ..widgets.fancy_controls import (
     IconCustomizerSheet,
     PresetCurvePill,
 )
+from ..widgets.motion_ui import CommandItem, CommandPaletteDialog, SonnerToastStack
 from ..widgets.noise_control import NoiseControlWidget
+from ..win_hotkeys import WindowsHotkeyManager
 
 
 def create_dynamic_tray_icon(
@@ -128,10 +144,32 @@ def _read_pipewire_volume() -> tuple[Optional[int], bool]:
     return get_system_volume()
 
 
+class _BridgeHardwareProxy:
+    """Routes Lua hardware commands through GuiControllerBridge's serialized worker."""
+
+    def __init__(self, bridge: GuiControllerBridge):
+        self._bridge = bridge
+
+    @property
+    def state(self) -> HeadsetState:
+        return self._bridge.current_state
+
+    def set_noise_mode(self, mode: NoiseMode) -> None:
+        self._bridge.set_noise_mode(mode)
+
+    def set_eq_preset(self, preset) -> None:
+        self._bridge.set_eq_preset(preset)
+
+    def set_eq_bands(self, bands: list[int]) -> None:
+        self._bridge.set_all_eq_bands(bands)
+
+
 class SidebarWindow(QMainWindow):
     """System-tray Quick Settings Deck anchored seamlessly beside Caelestia's panel."""
 
     _lua_ui_cmd = Signal(str)
+    _lua_hook_done = Signal(str, object, object)
+    _volume_synced = Signal(object, bool)
 
     PAGE_MAIN = 0
     PAGE_NOISE = 1
@@ -166,9 +204,26 @@ class SidebarWindow(QMainWindow):
         self._shown_ts: float = 0.0
         self._pointer_inside: bool = False
         self._full_gui_proc: Optional[subprocess.Popen] = None
+        self._studio_window = None
+        self._lua_hw_proxy = _BridgeHardwareProxy(self.bridge)
         self._last_tray_sig: Optional[tuple] = None
         self._last_menu_sig: Optional[tuple] = None
+        self._last_card_sig: Optional[tuple] = None
         self._tray_status_act: Optional[QAction] = None
+        self._target_visible: bool = False
+        self._target_pos: Optional[QPoint] = None
+        self._anchor_bottom_y: Optional[int] = None
+        self._page_anim: Optional[QPropertyAnimation] = None
+        self._page_anim_widget: Optional[QWidget] = None
+
+        self._lua_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tunedeck-lua")
+        self._audio_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tunedeck-audio")
+        self._vol_lock = threading.Lock()
+        self._pending_volume: Optional[int] = None
+        self._vol_worker_running = False
+        self._closing = False
+        self._hotkey_mgr = WindowsHotkeyManager(self)
+        self._hotkey_mgr.hotkey_triggered.connect(self._execute_mapped_command)
 
         self._action_widgets: list[QWidget] = []
         self._preset_buttons: list[PresetCurvePill] = []
@@ -186,6 +241,18 @@ class SidebarWindow(QMainWindow):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
+        self._show_anim_group = QParallelAnimationGroup(self)
+        self._opacity_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._pos_anim = QPropertyAnimation(self, b"pos", self)
+        self._show_anim_group.addAnimation(self._opacity_anim)
+        self._show_anim_group.addAnimation(self._pos_anim)
+        self._show_anim_group.finished.connect(self._on_visibility_anim_finished)
+
+        self._height_anim = QVariantAnimation(self)
+        self._height_anim.setDuration(160)
+        self._height_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._height_anim.valueChanged.connect(self._on_height_anim_step)
+
         self._build_ui()
         self._setup_tray()
         self._setup_watchers()
@@ -193,9 +260,8 @@ class SidebarWindow(QMainWindow):
         self._connect_signals()
         self._sync_pipewire_volume()
 
-        self._toast_timer = QTimer(self)
-        self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self._hide_toast)
+        self._cmd_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._cmd_shortcut.activated.connect(self.open_command_palette)
 
         self._blur_timer = QTimer(self)
         self._blur_timer.setSingleShot(True)
@@ -271,16 +337,11 @@ class SidebarWindow(QMainWindow):
         self._safety_banner = QLabel("Hardware Safe Mode")
         self._safety_banner.setVisible(False)
 
-        # Inline Toast Pill (shows briefly only when Lua emits toast or preset changes)
-        self._toast_banner = QFrame()
-        self._toast_banner.setObjectName("toastBanner")
-        self._toast_banner.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        tb_lay = QHBoxLayout(self._toast_banner)
-        tb_lay.setContentsMargins(12, 5, 12, 5)
-        self._toast_lbl = QLabel("")
-        self._toast_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
-        tb_lay.addWidget(self._toast_lbl)
-        self._toast_banner.setVisible(False)
+        # Sonner Stackable Toasts (replaces flat single banner; keeps _toast_lbl alias)
+        self._toast_banner = SonnerToastStack(max_toasts=3, parent=self._root)
+        self._toast_banner.apply_palette(self.palette)
+        self._toast_banner.changed.connect(self._fit_deck_geometry)
+        self._toast_lbl = self._toast_banner.latest_label
         outer.addWidget(self._toast_banner)
 
         # ── Inline Multi-Page Deck Stack ─────────────────────────────────────
@@ -412,6 +473,17 @@ class SidebarWindow(QMainWindow):
         title: str,
         trailing_widget: Optional[QWidget] = None,
     ) -> QPushButton:
+        # Vaul-inspired subtle top grab-handle pill
+        handle_row = QHBoxLayout()
+        handle_row.setContentsMargins(0, 0, 0, 2)
+        handle_row.addStretch()
+        handle = QFrame()
+        handle.setFixedSize(34, 4)
+        handle.setStyleSheet("background-color: rgba(255, 255, 255, 48); border-radius: 2px;")
+        handle_row.addWidget(handle)
+        handle_row.addStretch()
+        parent_layout.addLayout(handle_row)
+
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
         back_btn = self._make_circle_btn("arrow_left", "Back to deck")
@@ -426,7 +498,26 @@ class SidebarWindow(QMainWindow):
         parent_layout.addLayout(hdr)
         return back_btn
 
+    @staticmethod
+    def _animations_enabled() -> bool:
+        # Headless offscreen tests expect synchronous show/hide visibility state.
+        return QGuiApplication.platformName() != "offscreen"
+
+    @staticmethod
+    def _is_hyprland_wayland() -> bool:
+        return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and not sys.platform.startswith("win"))
+
+    def _clear_page_anim(self) -> None:
+        if self._page_anim is not None:
+            self._page_anim.stop()
+            self._page_anim = None
+        if self._page_anim_widget is not None:
+            self._page_anim_widget.setGraphicsEffect(None)
+            self._page_anim_widget = None
+
     def _switch_page(self, index: int) -> None:
+        prev_index = self._stack.currentIndex()
+        self._clear_page_anim()
         self._stack.setCurrentIndex(index)
         for i in range(self._stack.count()):
             w = self._stack.widget(i)
@@ -434,6 +525,21 @@ class SidebarWindow(QMainWindow):
                 vpol = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
                 w.setSizePolicy(QSizePolicy.Policy.Preferred, vpol)
                 w.updateGeometry()
+        if self._animations_enabled() and self.isVisible() and prev_index != index:
+            target = self._stack.widget(index)
+            if target is not None:
+                eff = QGraphicsOpacityEffect(target)
+                eff.setOpacity(0.0)
+                target.setGraphicsEffect(eff)
+                anim = QPropertyAnimation(eff, b"opacity", self)
+                anim.setDuration(140)
+                anim.setStartValue(0.0)
+                anim.setEndValue(1.0)
+                anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                anim.finished.connect(self._clear_page_anim)
+                self._page_anim = anim
+                self._page_anim_widget = target
+                anim.start()
         self._fit_deck_geometry()
 
     # ── Watchers ─────────────────────────────────────────────────────────────
@@ -610,7 +716,25 @@ class SidebarWindow(QMainWindow):
             elif item.layout():
                 self._clear_layout(item.layout())
 
+    def _current_card_schema_sig(self) -> tuple:
+        state = self.bridge.controller.state
+        has_any_noise = (
+            state.profile.has_anc or state.profile.has_ambient_aware or state.profile.has_talkthru
+        )
+        return (
+            self.lua_snapshot.ok,
+            self.lua_snapshot.error,
+            self._customize_mode,
+            has_any_noise,
+            tuple(p.id for p in self.lua_snapshot.presets),
+            tuple(
+                (a.id, a.kind, a.label, a.subtitle, a.icon, a.hidden)
+                for a in self.lua_snapshot.actions
+            ),
+        )
+
     def _rebuild_lua_cards(self) -> None:
+        self._last_card_sig = self._current_card_schema_sig()
         self._clear_layout(self._lua_sliders_box)
         self._clear_layout(self._tile_grid)
         self._clear_layout(self._lua_presets_layout)
@@ -929,6 +1053,7 @@ QLineEdit:focus {{
             self.palette.text_secondary,
         )
         self._vol_bar.set_palette(self.palette)
+        self._toast_banner.apply_palette(self.palette)
         state = self.bridge.controller.state
         self._battery_pill.update_state(state.battery_level, state.connected, self.palette, state.device_name)
         self._refresh_tool_icons()
@@ -937,6 +1062,7 @@ QLineEdit:focus {{
         self._update_tray_icon(state)
         self._rebuild_tray_menu()
         self._fit_deck_geometry()
+        self._register_global_hotkeys()
 
         if prev_scheme and prev_scheme != self.palette.scheme_name:
             self._run_lua_hook("on_theme_change", {"scheme": self.palette.scheme_name, "accent": self.palette.accent})
@@ -946,6 +1072,15 @@ QLineEdit:focus {{
             self._safety_banner.setText("Experimental EQ writes active (TUNEDECK_EXPERIMENTAL=1)")
         else:
             self._safety_banner.setText("Hardware Safe Mode · ANC, battery & digital headroom protected")
+
+    def _on_height_anim_step(self, val) -> None:
+        cur_h = int(round(float(val)))
+        w = self.width()
+        self.setFixedSize(w, cur_h)
+        if not self._is_hyprland_wayland() and self._target_pos is not None and self._anchor_bottom_y is not None:
+            sb = self.lua_snapshot.sidebar
+            if sb.anchor in ("bottom-left", "bottom-right", "auto"):
+                self.move(self._target_pos.x(), self._anchor_bottom_y - cur_h)
 
     def _fit_deck_geometry(self) -> None:
         sb = self.lua_snapshot.sidebar
@@ -957,14 +1092,15 @@ QLineEdit:focus {{
 
         screen = QGuiApplication.primaryScreen()
         if screen is None:
+            self._height_anim.stop()
             self.setFixedSize(w, h)
             return
         geo = screen.availableGeometry()
         h = min(h, max(240, geo.height() - 28))
 
-        self.setFixedSize(w, h)
-        # Wayland compositors ignore client move() and use compositor rules; keep desktop X11/Windows anchored cleanly
-        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and not sys.platform.startswith("win"):
+        if self._is_hyprland_wayland():
+            self._height_anim.stop()
+            self.setFixedSize(w, h)
             return
 
         anchor = sb.anchor
@@ -976,17 +1112,38 @@ QLineEdit:focus {{
         if anchor == "bottom-left":
             x = geo.x() + margin_left
             y = geo.y() + geo.height() - h - sb.margin_bottom
+            self._anchor_bottom_y = geo.y() + geo.height() - sb.margin_bottom
         elif anchor == "bottom-right":
             x = geo.x() + geo.width() - w - sb.margin
             y = geo.y() + geo.height() - h - sb.margin_bottom
+            self._anchor_bottom_y = geo.y() + geo.height() - sb.margin_bottom
         elif anchor == "right":
             x = geo.x() + geo.width() - w - sb.margin
             y = geo.y() + sb.margin
+            self._anchor_bottom_y = None
         else:
             x = geo.x() + margin_left
             y = geo.y() + sb.margin
+            self._anchor_bottom_y = None
 
-        self.move(x, y)
+        self._target_pos = QPoint(x, y)
+
+        cur_h = self.height()
+        if (
+            self._animations_enabled()
+            and self.isVisible()
+            and self._target_visible
+            and cur_h != h
+            and cur_h >= 120
+        ):
+            self._height_anim.stop()
+            self._height_anim.setStartValue(float(cur_h))
+            self._height_anim.setEndValue(float(h))
+            self._height_anim.start()
+        else:
+            self._height_anim.stop()
+            self.setFixedSize(w, h)
+            self.move(x, y)
 
     # ── Signals & Handlers ───────────────────────────────────────────────────
 
@@ -994,20 +1151,69 @@ QLineEdit:focus {{
         self.bridge.signals.state_updated.connect(self._on_state_updated)
         self.bridge.signals.connection_changed.connect(self._on_connection_changed)
         self.bridge.signals.error_occurred.connect(self._on_error)
+        self.bridge.signals.handoff_ready.connect(self._launch_full_gui_proc)
         self._lua_ui_cmd.connect(self._handle_lua_ui_cmd)
+        self._lua_hook_done.connect(self._on_lua_hook_done)
+        self._volume_synced.connect(self._apply_synced_volume)
 
     def _show_toast(self, title: str, body: str = "") -> None:
-        msg = f"{title} · {body}" if (title and body) else (title or body)
-        if not msg:
-            return
-        self._toast_lbl.setText(msg)
-        self._toast_banner.setVisible(True)
-        self._fit_deck_geometry()
-        self._toast_timer.start(2400)
+        self._toast_banner.push(title, body, duration_ms=2400)
 
     def _hide_toast(self) -> None:
-        self._toast_banner.setVisible(False)
-        self._fit_deck_geometry()
+        self._toast_banner.clear_all()
+
+    def open_command_palette(self) -> None:
+        """Open cmdk-inspired Ctrl+K quick command palette from the Deck."""
+        state = self.bridge.controller.state
+        prof = state.profile
+        items: list[CommandItem] = []
+        for mode, icon_k, cap in (
+            (NoiseMode.ANC, "anc", prof.has_anc),
+            (NoiseMode.AMBIENT_AWARE, "ambient", prof.has_ambient_aware),
+            (NoiseMode.TALKTHRU, "talkthru", prof.has_talkthru),
+            (NoiseMode.OFF, "off", True),
+        ):
+            if cap:
+                items.append(
+                    CommandItem(
+                        f"noise_{mode.name.lower()}",
+                        f"Noise: {mode.name.replace('_', ' ').title()}",
+                        "Noise",
+                        icon=icon_k,
+                        callback=lambda m=mode: self._on_noise_selected(m),
+                    )
+                )
+        for pre in self.lua_snapshot.presets:
+            items.append(
+                CommandItem(
+                    f"preset_{pre.id}",
+                    f"EQ Curve: {pre.name}",
+                    "EQ",
+                    f"Trim {pre.headroom_db:.1f} dB",
+                    "sliders",
+                    callback=lambda p=pre: self._apply_lua_preset(p),
+                )
+            )
+        for act in self.lua_snapshot.actions:
+            if not act.hidden and act.kind != "slider":
+                val = (not self._action_states.get(act.id, bool(act.default))) if act.kind == "toggle" else None
+                items.append(
+                    CommandItem(
+                        f"act_{act.id}",
+                        act.label,
+                        "Action",
+                        act.subtitle,
+                        act.icon or "bolt",
+                        callback=lambda aid=act.id, v=val: self._on_action_tile_triggered(aid, v),
+                    )
+                )
+        items.extend([
+            CommandItem("studio_eq", "Open Full 10-Band Studio", "App", icon="sliders", callback=lambda: self._open_full_gui(tab="eq")),
+            CommandItem("studio_health", "Open Battery Health", "App", icon="health", callback=lambda: self._open_full_gui(tab="health")),
+            CommandItem("reload_lua", "Reload init.lua & Theme", "Config", icon="refresh", callback=self.reload_lua),
+        ])
+        dlg = CommandPaletteDialog(items, self.palette, parent=self)
+        dlg.exec()
 
     def _append_log(self, text: str) -> None:
         self._log_box.appendPlainText(text)
@@ -1035,13 +1241,30 @@ QLineEdit:focus {{
         }
 
     def _run_lua_hook(self, hook_name: str, data: dict) -> None:
-        actions, err = self.lua.trigger_hook(hook_name, data)
+        if self._closing:
+            return
+
+        def _worker():
+            try:
+                actions, err = self.lua.trigger_hook(hook_name, data)
+            except Exception as exc:
+                actions, err = [], str(exc)
+            if not self._closing:
+                self._lua_hook_done.emit(hook_name, actions, err)
+
+        self._lua_executor.submit(_worker)
+
+    def _on_lua_hook_done(self, hook_name: str, actions, err) -> None:
+        if self._closing:
+            return
         if err:
             self._append_log(f"Lua {hook_name} error: {err}")
         if actions:
+            # Route hardware commands through _lua_hw_proxy -> bridge._executor
+            # so Lua actions never run blocking RFCOMM I/O on the Qt UI thread.
             self.lua.apply_actions(
                 actions,
-                self.bridge.controller,
+                self._lua_hw_proxy,
                 log_fn=self._append_log,
                 ui_callback=self._lua_ui_cmd.emit,
             )
@@ -1050,7 +1273,7 @@ QLineEdit:focus {{
         if cmd == "show":
             self.show_sidebar()
         elif cmd == "hide":
-            self.hide()
+            self.hide_sidebar()
         elif cmd.startswith("badge:"):
             txt = cmd.split(":", 1)[1].strip()
             self._lbl_lua_badge.setText(txt)
@@ -1109,20 +1332,64 @@ QLineEdit:focus {{
         self._run_lua_hook("on_noise_mode", {"mode": mode.name.lower()})
 
     def _on_volume_changed(self, value: int) -> None:
-        os_set_system_volume(value)
+        if self._closing:
+            return
+        with self._vol_lock:
+            self._pending_volume = int(value)
+            if self._vol_worker_running:
+                return
+            self._vol_worker_running = True
+        self._audio_executor.submit(self._drain_volume_writes)
+
+    def _drain_volume_writes(self) -> None:
+        while True:
+            with self._vol_lock:
+                target = self._pending_volume
+                self._pending_volume = None
+                if target is None or self._closing:
+                    self._vol_worker_running = False
+                    return
+            try:
+                os_set_system_volume(target)
+            except Exception:
+                pass
 
     def _on_volume_committed(self, value: int) -> None:
         self._run_lua_hook("on_volume_change", {"volume": value})
 
     def _on_toggle_mute(self) -> None:
-        toggle_system_mute()
-        self._sync_pipewire_volume()
+        if self._closing:
+            return
 
-    def _sync_pipewire_volume(self) -> None:
-        vol, muted = _read_pipewire_volume()
+        def _toggle():
+            try:
+                toggle_system_mute()
+                vol, muted = _read_pipewire_volume()
+                if not self._closing:
+                    self._volume_synced.emit(vol, muted)
+            except Exception:
+                pass
+
+        self._audio_executor.submit(_toggle)
+
+    def _apply_synced_volume(self, vol, muted: bool) -> None:
         self._vol_bar.set_muted(muted)
         if vol is not None:
             self._vol_bar.set_value(vol, emit=False)
+
+    def _sync_pipewire_volume(self) -> None:
+        if self._closing:
+            return
+
+        def _read():
+            try:
+                vol, muted = _read_pipewire_volume()
+                if not self._closing:
+                    self._volume_synced.emit(vol, muted)
+            except Exception:
+                pass
+
+        self._audio_executor.submit(_read)
 
     def _on_state_updated(self, state: HeadsetState) -> None:
         self._lbl_device.setText(state.device_name)
@@ -1134,6 +1401,9 @@ QLineEdit:focus {{
         self._update_tray_icon(state)
         self._rebuild_tray_menu()
         self._noise_widget.update_from_state(state)
+
+        if self._last_card_sig != self._current_card_schema_sig():
+            self._rebuild_lua_cards()
 
         if self._tile_noise is not None:
             noise_icon = {
@@ -1152,7 +1422,6 @@ QLineEdit:focus {{
 
         if state.connected and not self._was_connected:
             self._was_connected = True
-            self._rebuild_lua_cards()
             self._run_lua_hook("on_connect", {"device": self._device_dict(state)})
             if self.lua_snapshot.sidebar.auto_show and not self.isVisible():
                 self.show_sidebar()
@@ -1160,7 +1429,7 @@ QLineEdit:focus {{
             self._was_connected = False
             self._run_lua_hook("on_disconnect", {"device": self._device_dict(state)})
             if self.daemon_mode and self.lua_snapshot.sidebar.auto_hide and self.isVisible():
-                self.hide()
+                self.hide_sidebar()
 
         if state.battery_level >= 0 and state.battery_level != self._last_battery:
             self._last_battery = state.battery_level
@@ -1175,7 +1444,7 @@ QLineEdit:focus {{
     def _on_hotplug_tick(self) -> None:
         if self._full_gui_proc is not None:
             if self._full_gui_proc.poll() is None:
-                return  # Yield RFCOMM while full desktop app is open
+                return  # Yield RFCOMM while external desktop app is open
             self._full_gui_proc = None
             self._last_hotplug_attempt = 0.0  # Reclaim immediately when full app closes
         if self.bridge.controller.connected:
@@ -1183,30 +1452,118 @@ QLineEdit:focus {{
         now = time.monotonic()
         if now - self._last_hotplug_attempt < 4.5:
             return
-        try:
-            from jblpc.protocol import get_active_jbl_device
-            dev = get_active_jbl_device()
-            if dev and dev.get("connected") and dev.get("address"):
-                self._last_hotplug_attempt = now
-                addr = dev["address"]
-                if self.bridge.address != addr or not self.bridge.controller.bt_address:
-                    self.bridge.address = addr
-                    self.bridge._controller = None
-                self.bridge.connect_device()
-        except Exception:
-            pass
+        self._last_hotplug_attempt = now
+        self.bridge.probe_and_connect_async()
+
+    def reclaim_connection(self) -> None:
+        """Reload config/presets and reclaim Bluetooth connection if needed."""
+        self._full_gui_proc = None
+        self._last_hotplug_attempt = 0.0
+        self.reload_lua()
+        if not self.bridge.simulate and not self.bridge.controller.connected:
+            self.bridge.probe_and_connect_async()
 
     def _open_lua_config(self) -> None:
         open_path_with_default_app(self.lua.script_path)
 
     def _open_full_gui(self, tab: str = "sound") -> None:
-        # Release single RFCOMM socket cleanly so the full desktop app can connect
-        if self.bridge.controller.connected and not self.bridge.simulate:
-            self.bridge.disconnect_device()
-        args = ["--tab", tab]
-        if self.bridge.simulate:
-            args.append("--sim")
-        self._full_gui_proc = subprocess.Popen([sys.executable, "-m", "tunedeck_gui", *args], start_new_session=True)
+        """Open Studio MainWindow in-process sharing the live RFCOMM bridge."""
+        # Reset to PAGE_MAIN so reopening the deck never leaves it stuck in a drawer.
+        self._switch_page(self.PAGE_MAIN)
+        self.hide_sidebar()
+
+        if self._studio_window is None:
+            from .main_window import MainWindow
+
+            # Keep non-daemon app alive while SideDeck is hidden and Studio is open.
+            app = QApplication.instance()
+            if app is not None and not self.daemon_mode:
+                app.setQuitOnLastWindowClosed(False)
+
+            studio = MainWindow(
+                self.bridge,
+                standalone=False,
+                on_deck_requested_cb=self.toggle_sidebar,
+                on_closed_cb=self._on_studio_closed,
+            )
+            studio.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            state = self.bridge.current_state
+            studio._on_state_updated(state)
+            studio.device_bar.update_connection_state(
+                state.connected,
+                "Connected" if state.connected else "Disconnected",
+            )
+            self._studio_window = studio
+
+        self._studio_window.open_tab(tab)
+        self._studio_window.showNormal()
+        self._studio_window.raise_()
+        self._studio_window.activateWindow()
+
+    def _on_studio_closed(self) -> None:
+        self._studio_window = None
+        self.reload_lua()
+        app = QApplication.instance()
+        if not self.daemon_mode:
+            if not self._closing:
+                self.show_sidebar()
+            if app is not None:
+                app.setQuitOnLastWindowClosed(True)
+
+    def _launch_full_gui_proc(self, tab: str = "sound") -> None:
+        self._open_full_gui(tab)
+
+    def _register_global_hotkeys(self) -> None:
+        sb = self.lua_snapshot.sidebar
+        bindings: dict[str, str] = {}
+        if sb.hotkey:
+            bindings[sb.hotkey] = "toggle"
+        if sb.hotkeys:
+            bindings.update(sb.hotkeys)
+        registered, failed = self._hotkey_mgr.register_bindings(bindings)
+        if registered:
+            self._append_log(f"Global hotkeys: {', '.join(registered)}")
+        if failed:
+            self._append_log(f"Hotkey unavailable (taken by OS/app): {', '.join(failed)}")
+
+    def _execute_mapped_command(self, command: str) -> None:
+        cmd = (command or "").strip().lower()
+        if cmd in ("toggle", "toggle_sidebar"):
+            self.toggle_sidebar()
+        elif cmd == "show":
+            self.show_sidebar()
+        elif cmd == "hide":
+            self.hide_sidebar()
+        elif cmd == "cycle_noise":
+            self._cycle_core_noise()
+        elif cmd == "cycle_eq":
+            self._cycle_eq_preset()
+        elif cmd == "toggle_mute":
+            self._on_toggle_mute()
+        elif cmd == "anc":
+            self._on_noise_selected(NoiseMode.ANC)
+        elif cmd in ("ambient", "ambient_aware"):
+            self._on_noise_selected(NoiseMode.AMBIENT_AWARE)
+        elif cmd == "talkthru":
+            self._on_noise_selected(NoiseMode.TALKTHRU)
+        elif cmd in ("noise_off", "off"):
+            self._on_noise_selected(NoiseMode.OFF)
+        elif cmd in ("studio", "eq"):
+            self._open_full_gui(tab="eq")
+        elif cmd == "health":
+            self._open_full_gui(tab="health")
+        elif cmd == "reload":
+            self.reload_lua()
+        elif cmd.startswith("action:"):
+            aid = command.split(":", 1)[1].strip()
+            for act in self.lua_snapshot.actions:
+                if act.id == aid:
+                    if act.kind == "toggle":
+                        nxt = not self._action_states.get(aid, bool(act.default))
+                        self._on_action_tile_triggered(aid, nxt)
+                    else:
+                        self._on_action_tile_triggered(aid, None)
+                    break
 
     def _quit_app(self) -> None:
         if self.tray_icon:
@@ -1216,21 +1573,84 @@ QLineEdit:focus {{
             app.quit()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Escape:
+        key = event.key()
+        mods = event.modifiers()
+        if key == Qt.Key.Key_Escape:
             if self._stack.currentIndex() != self.PAGE_MAIN:
                 self._switch_page(self.PAGE_MAIN)
             else:
-                self.hide()
+                self.hide_sidebar()
             return
+
+        # Skip single-key shortcuts while typing in IconCustomizerSheet fields
+        from PySide6.QtWidgets import QLineEdit
+        if isinstance(self.focusWidget(), QLineEdit):
+            super().keyPressEvent(event)
+            return
+
+        if (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_E:
+            self._open_full_gui(tab="eq")
+            return
+        if ((mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_R) or key == Qt.Key.Key_F5:
+            self.reload_lua()
+            return
+
+        if mods == Qt.KeyboardModifier.NoModifier:
+            prof = self.bridge.controller.state.profile
+            if key == Qt.Key.Key_1 and prof.has_anc:
+                self._on_noise_selected(NoiseMode.ANC)
+                return
+            if key == Qt.Key.Key_2 and prof.has_ambient_aware:
+                self._on_noise_selected(NoiseMode.AMBIENT_AWARE)
+                return
+            if key == Qt.Key.Key_3 and prof.has_talkthru:
+                self._on_noise_selected(NoiseMode.TALKTHRU)
+                return
+            if key == Qt.Key.Key_4:
+                self._on_noise_selected(NoiseMode.OFF)
+                return
+            if key == Qt.Key.Key_N:
+                self._cycle_core_noise()
+                return
+            if key == Qt.Key.Key_E:
+                self._cycle_eq_preset()
+                return
+            if key == Qt.Key.Key_M:
+                self._on_toggle_mute()
+                return
+            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Up):
+                nxt = min(100, self._vol_bar.value() + 5)
+                self._vol_bar.set_value(nxt, emit=True, animate=True)
+                self._on_volume_changed(nxt)
+                return
+            if key in (Qt.Key.Key_Minus, Qt.Key.Key_Down):
+                nxt = max(0, self._vol_bar.value() - 5)
+                self._vol_bar.set_value(nxt, emit=True, animate=True)
+                self._on_volume_changed(nxt)
+                return
+
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
-        for timer_attr in ("_hotplug_timer", "_toast_timer", "_reload_debounce", "_blur_timer"):
+        self._closing = True
+        self._hotkey_mgr.shutdown()
+        if self._studio_window is not None:
+            studio = self._studio_window
+            self._studio_window = None
+            studio.close()
+        self._show_anim_group.stop()
+        self._height_anim.stop()
+        self._clear_page_anim()
+        if hasattr(self, "_toast_banner"):
+            self._toast_banner.clear_all()
+        for timer_attr in ("_hotplug_timer", "_reload_debounce", "_blur_timer"):
             t = getattr(self, timer_attr, None)
             if t is not None:
                 t.stop()
         if self.tray_icon:
             self.tray_icon.hide()
+        self._lua_executor.shutdown(wait=True)
+        self._audio_executor.shutdown(wait=True)
         super().closeEvent(event)
 
     def enterEvent(self, event) -> None:
@@ -1250,7 +1670,12 @@ QLineEdit:focus {{
         super().hideEvent(event)
 
     def _should_stay_open(self) -> bool:
+        if not self._target_visible:
+            return False
         if not self.isVisible() or not self.daemon_mode:
+            return True
+        if QApplication.activeModalWidget() is not None:
+            # Keep deck visible while modal dialogs (e.g. Ctrl+K Command Palette) steal focus.
             return True
         if not self.lua_snapshot.sidebar.auto_hide_on_blur:
             return True
@@ -1265,7 +1690,7 @@ QLineEdit:focus {{
 
     def _check_blur_hide(self) -> None:
         if not self._should_stay_open():
-            self.hide()
+            self.hide_sidebar()
 
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.ActivationChange:
@@ -1276,16 +1701,82 @@ QLineEdit:focus {{
                 self._blur_timer.start()
         super().changeEvent(event)
 
+    def _on_visibility_anim_finished(self) -> None:
+        if not self._target_visible:
+            self.hide()
+            self.setWindowOpacity(1.0)
+            if not self._is_hyprland_wayland() and self._target_pos is not None:
+                self.move(self._target_pos)
+
     def show_sidebar(self) -> None:
+        self._target_visible = True
         self._shown_ts = time.monotonic()
         self._switch_page(self.PAGE_MAIN)
         self._sync_pipewire_volume()
+        self._show_anim_group.stop()
+
+        if not self._animations_enabled():
+            self.setWindowOpacity(1.0)
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            return
+
+        start_op = self.windowOpacity() if self.isVisible() else 0.0
+        target_pos = self._target_pos if self._target_pos is not None else self.pos()
+        if not self._is_hyprland_wayland():
+            start_pos = self.pos() if self.isVisible() else QPoint(target_pos.x(), target_pos.y() + 14)
+            self.move(start_pos)
+            self._pos_anim.setDuration(180)
+            self._pos_anim.setStartValue(start_pos)
+            self._pos_anim.setEndValue(target_pos)
+            self._pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        else:
+            cur_pos = self.pos()
+            self._pos_anim.setDuration(180)
+            self._pos_anim.setStartValue(cur_pos)
+            self._pos_anim.setEndValue(cur_pos)
+
+        self.setWindowOpacity(start_op)
+        self._opacity_anim.setDuration(180)
+        self._opacity_anim.setStartValue(start_op)
+        self._opacity_anim.setEndValue(1.0)
+        self._opacity_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
         self.show()
         self.raise_()
         self.activateWindow()
+        self._show_anim_group.start()
+
+    def hide_sidebar(self) -> None:
+        self._target_visible = False
+        self._show_anim_group.stop()
+        if not self._animations_enabled() or not self.isVisible():
+            self.hide()
+            return
+
+        start_op = self.windowOpacity()
+        self._opacity_anim.setDuration(140)
+        self._opacity_anim.setStartValue(start_op)
+        self._opacity_anim.setEndValue(0.0)
+        self._opacity_anim.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        cur_pos = self.pos()
+        if not self._is_hyprland_wayland():
+            base_pos = self._target_pos if self._target_pos is not None else cur_pos
+            self._pos_anim.setDuration(140)
+            self._pos_anim.setStartValue(cur_pos)
+            self._pos_anim.setEndValue(QPoint(base_pos.x(), base_pos.y() + 10))
+            self._pos_anim.setEasingCurve(QEasingCurve.Type.InCubic)
+        else:
+            self._pos_anim.setDuration(140)
+            self._pos_anim.setStartValue(cur_pos)
+            self._pos_anim.setEndValue(cur_pos)
+
+        self._show_anim_group.start()
 
     def toggle_sidebar(self) -> None:
-        if self.isVisible():
-            self.hide()
+        if self._target_visible and self.isVisible():
+            self.hide_sidebar()
         else:
             self.show_sidebar()

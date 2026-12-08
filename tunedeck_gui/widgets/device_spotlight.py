@@ -2,10 +2,12 @@
 Device Spotlight Hero Card — Product Imagery, Capability Chips, & Live OS Audio Slider.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import threading
 from typing import Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -22,6 +24,7 @@ from ..theme import (
     COLOR_TEXT_SECONDARY,
 )
 from .fancy_controls import DeckTrackSlider
+from .motion_ui import SpotlightCardFrame
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "devices"
 IMG_W, IMG_H = 250, 156
@@ -49,15 +52,22 @@ def get_device_image_path(profile: DeviceProfile) -> Path:
     return ASSETS_DIR / "headphones.jpg"
 
 
-class DeviceSpotlightWidget(QWidget):
+class DeviceSpotlightWidget(SpotlightCardFrame):
     """Hero card showcasing hardware photo, capability badges, and live OS output volume slider."""
 
+    _volume_synced = Signal(object, bool)
+
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(radius=18, parent=parent)
         self.setObjectName("cardFrame")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(286)
         self._pal = SidebarPalette()
+        self._vol_lock = threading.Lock()
+        self._pending_vol: Optional[int] = None
+        self._vol_worker_running = False
+        self._vol_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tunedeck-vol")
+        self._volume_synced.connect(self._apply_synced_volume)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -123,7 +133,7 @@ class DeviceSpotlightWidget(QWidget):
         self.volume_slider = DeckTrackSlider(
             label="Output", icon="volume", min_val=0, max_val=100, value=60, unit="%"
         )
-        self.volume_slider.value_changed.connect(set_system_volume)
+        self.volume_slider.value_changed.connect(self._on_volume_changed)
         self.volume_slider.icon_clicked.connect(self._on_mute_toggle)
         layout.addWidget(self.volume_slider)
         self.sync_volume()
@@ -131,18 +141,57 @@ class DeviceSpotlightWidget(QWidget):
         layout.addStretch()
         self.apply_palette(self._pal)
 
-    def sync_volume(self) -> None:
-        vol, muted = get_system_volume()
+    def _on_volume_changed(self, value: int) -> None:
+        with self._vol_lock:
+            self._pending_vol = int(value)
+            if self._vol_worker_running:
+                return
+            self._vol_worker_running = True
+        self._vol_executor.submit(self._drain_volume_writes)
+
+    def _drain_volume_writes(self) -> None:
+        while True:
+            with self._vol_lock:
+                target = self._pending_vol
+                self._pending_vol = None
+                if target is None:
+                    self._vol_worker_running = False
+                    return
+            try:
+                set_system_volume(target)
+            except Exception:
+                pass
+
+    def _apply_synced_volume(self, vol, muted: bool) -> None:
         self.volume_slider.set_muted(muted)
         if vol is not None:
             self.volume_slider.set_value(vol, emit=False)
 
+    def sync_volume(self) -> None:
+        def _read():
+            try:
+                vol, muted = get_system_volume()
+                self._volume_synced.emit(vol, muted)
+            except Exception:
+                pass
+        self._vol_executor.submit(_read)
+
     def _on_mute_toggle(self) -> None:
-        toggle_system_mute()
-        self.sync_volume()
+        def _toggle():
+            try:
+                toggle_system_mute()
+                vol, muted = get_system_volume()
+                self._volume_synced.emit(vol, muted)
+            except Exception:
+                pass
+        self._vol_executor.submit(_toggle)
+
+    def shutdown(self) -> None:
+        self._vol_executor.shutdown(wait=True)
 
     def apply_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
+        self.apply_spotlight_palette(pal)
         self.header_lbl.setStyleSheet(
             f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 1px;"
         )

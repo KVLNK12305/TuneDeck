@@ -82,9 +82,13 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
         elif c == "show":
             window.show_sidebar()
         elif c == "hide":
-            window.hide()
+            window.hide_sidebar()
         elif c == "reload":
-            window.reload_lua()
+            window.reclaim_connection()
+        elif c == "reclaim":
+            window.reclaim_connection()
+        elif c == "quit":
+            window._quit_app()
 
     ipc_bridge.command_received.connect(_dispatch)
 
@@ -136,11 +140,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--show", action="store_true", default=False, help="Show running deck")
     parser.add_argument("--hide", action="store_true", default=False, help="Hide running deck")
     parser.add_argument("--reload-lua", action="store_true", default=False, help="Reload init.lua in running deck")
+    parser.add_argument("--quit", action="store_true", default=False, help="Gracefully stop a running deck daemon")
+    parser.add_argument("--replace", action="store_true", default=False, help="Replace any existing deck daemon")
+    parser.add_argument("--no-tray", action="store_true", default=False, help="Exit when closed instead of staying in system tray")
+    parser.add_argument("--setup", action="store_true", default=False, help="Configure shortcuts, autostart, and activate SideDeck")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
+    if args.setup:
+        from jblpc.setup_cmd import run_setup
+        setup_args = ["--sim"] if args.sim else []
+        return run_setup(setup_args)
     sock_path = get_ipc_socket_path()
 
     for flag, cmd in (
@@ -148,14 +160,28 @@ def main(argv: Optional[list[str]] = None) -> int:
         (args.show, "show"),
         (args.hide, "hide"),
         (args.reload_lua, "reload"),
+        (args.quit, "quit"),
     ):
         if flag:
             if send_ipc_command(cmd, sock_path):
+                return 0
+            if cmd == "quit":
                 return 0
             if cmd != "toggle":
                 print("TuneDeck deck is not running. Start it with: tunedeck-sidebar --daemon", file=sys.stderr)
                 return 1
             break
+
+    # Prevent duplicate tray daemons when launching `tunedeck-sidebar` or `--daemon` twice
+    if args.replace:
+        if send_ipc_command("quit", sock_path):
+            import time
+            time.sleep(0.35)
+    elif args.daemon:
+        if send_ipc_command("reclaim", sock_path):
+            return 0
+    elif send_ipc_command("show", sock_path):
+        return 0
 
     if not sys.platform.startswith(("win", "darwin")) and os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
         os.environ["QT_QPA_PLATFORM"] = "wayland"
@@ -164,7 +190,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
     app = create_application()
-    persist_tray = bool(args.daemon or args.toggle)
+    persist_tray = not bool(args.no_tray)
     app.setQuitOnLastWindowClosed(not persist_tray)
 
     bridge = GuiControllerBridge(
