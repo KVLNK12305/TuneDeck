@@ -253,3 +253,24 @@ def test_builtin_fallback_works_without_lua_binary(isolated_env, tmp_path):
     assert "set_noise_mode:anc" in executed
     assert "set_badge:FOCUS" in executed
     assert "toast" in executed
+
+
+def test_lua_utf8_roundtrip_without_mojibake(isolated_env, tmp_path, lua_bin):
+    """Non-ASCII UTF-8 characters (e.g. middle dot '·') roundtrip cleanly without cp1252 mojibake."""
+    dest = tmp_path / "init.lua"
+    ensure_default_lua_config(dest)
+    # Prepend UTF-8 BOM (as Windows PowerShell 5.1 Set-Content -Encoding UTF8 does)
+    dest.write_bytes(b"\xef\xbb\xbf" + dest.read_bytes())
+
+    engine = LuaEngine(script_path=dest, lua_binary=lua_bin)
+    snap = engine.reload()
+    assert snap.ok is True, f"BOM/UTF-8 reload error: {snap.error}"
+    assert snap.actions[0].subtitle == "ANC · 60%"
+    assert snap.actions[1].subtitle == "TalkThru · 25%"
+
+    actions, err = engine.trigger_hook(
+        "on_action",
+        {"action_id": "focus_anc", "value": True, "device": {"has_anc": True}},
+    )
+    assert err is None
+    assert any(a.get("body") == "ANC · 60%" for a in actions if a.get("type") == "toast")

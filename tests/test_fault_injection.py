@@ -52,8 +52,10 @@ from tests.conftest import FakeRFCOMMSocket, FakeBluetoothConnection
 
 # 1. Bluetooth adapter off or missing
 @pytest.mark.fault
-def test_fault_bluetooth_adapter_off(isolated_env):
+def test_fault_bluetooth_adapter_off(isolated_env, monkeypatch):
     """Simulate Bluetooth adapter powered off."""
+    import jblpc.protocol as proto
+    monkeypatch.setattr(proto.sys, "platform", "linux")
     mock_res = MagicMock()
     mock_res.stdout = b"Controller AA:BB:CC:DD:EE:FF\n\tPowered: no\n"
     with patch("subprocess.run", return_value=mock_res):
@@ -68,8 +70,10 @@ def test_fault_bluetooth_adapter_off(isolated_env):
 
 # 2. bluetoothctl not installed
 @pytest.mark.fault
-def test_fault_bluetoothctl_not_installed(isolated_env):
+def test_fault_bluetoothctl_not_installed(isolated_env, monkeypatch):
     """Simulate bluetoothctl missing from PATH."""
+    import jblpc.protocol as proto
+    monkeypatch.setattr(proto.sys, "platform", "linux")
     with patch("subprocess.run", side_effect=FileNotFoundError):
         with pytest.raises(BluetoothAdapterError) as exc_info:
             check_bluetoothctl_available()
@@ -81,8 +85,10 @@ def test_fault_bluetoothctl_not_installed(isolated_env):
 
 # 3. Device not paired
 @pytest.mark.fault
-def test_fault_device_not_paired(isolated_env):
+def test_fault_device_not_paired(isolated_env, monkeypatch):
     """Simulate device not paired in bluetoothctl."""
+    import jblpc.protocol as proto
+    monkeypatch.setattr(proto.sys, "platform", "linux")
     mock_res = MagicMock()
     mock_res.stdout = b"Device 11:22:33:44:55:66\n\tPaired: no\n"
     with patch("subprocess.run", return_value=mock_res):
@@ -299,7 +305,8 @@ def test_fault_sigterm_handling(isolated_env):
     )
     proc.send_signal(signal.SIGTERM)
     proc.wait(timeout=5)
-    assert proc.returncode in (-signal.SIGTERM, 143)
+    expected = (1, -signal.SIGTERM, 143) if sys.platform == "win32" else (-signal.SIGTERM, 143)
+    assert proc.returncode in expected
 
 
 # 19. Terminal too small for TUI
@@ -320,8 +327,10 @@ async def test_fault_terminal_too_small_tui(isolated_env):
 
 # 20. Non-UTF8 device name
 @pytest.mark.fault
-def test_fault_non_utf8_device_name(isolated_env):
+def test_fault_non_utf8_device_name(isolated_env, monkeypatch):
     """Simulate Bluetooth device with non-UTF8 / corrupt bytes in its name."""
+    import jblpc.protocol as proto
+    monkeypatch.setattr(proto.sys, "platform", "linux")
     mock_res = MagicMock()
     # Malformed bytes \xff\xfe in device name
     mock_res.stdout = b"Device 11:22:33:44:55:66 JBL Tune 770NC\xff\xfe Test\n"

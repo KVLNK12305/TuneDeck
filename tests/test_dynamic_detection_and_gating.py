@@ -66,8 +66,10 @@ class TestDynamicDeviceDetection:
 
     @patch("jblpc.protocol.check_bluetoothctl_available")
     @patch("subprocess.run")
-    def test_active_connected_device_takes_precedence(self, mock_run, mock_check):
+    def test_active_connected_device_takes_precedence(self, mock_run, mock_check, monkeypatch):
         """A currently connected JBL device takes precedence over any previously saved device."""
+        import jblpc.protocol as proto
+        monkeypatch.setattr(proto.sys, "platform", "linux")
         def run_router(cmd, **kwargs):
             mock = MagicMock()
             mock.returncode = 0
