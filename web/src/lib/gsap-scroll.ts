@@ -258,6 +258,8 @@ function initSpatialOrientationAndReadingStops(): void {
   const storyAxis = document.getElementById('td-story-axis');
   const camStateDot = document.getElementById('td-cam-state-dot');
   const camStateText = document.getElementById('td-cam-state-text');
+  const camRail = document.getElementById('td-camera-rail');
+  const footer = document.getElementById('td-footer');
   const railItems = Array.from(document.querySelectorAll<HTMLElement>('[data-cam-rail-item]'));
   const readingStops = gsap.utils.toArray<HTMLElement>('[data-reading-stop]');
 
@@ -266,6 +268,31 @@ function initSpatialOrientationAndReadingStops(): void {
   let headsetWorn = false;
   let activeStopIdx = 0;
   let brakeTimer: number | null = null;
+  let footerVisible = false;
+
+  const updateRailVisibility = () => {
+    if (!camRail) return;
+    // Show neatly centered bottom capsule only after leaving top hero and before reaching footer
+    const shouldShow = window.scrollY > 140 && !footerVisible;
+    if (shouldShow) {
+      camRail.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-2');
+      camRail.classList.add('opacity-100', 'pointer-events-auto', 'translate-y-0');
+    } else {
+      camRail.classList.add('opacity-0', 'pointer-events-none', 'translate-y-2');
+      camRail.classList.remove('opacity-100', 'pointer-events-auto', 'translate-y-0');
+    }
+  };
+
+  if (footer && 'IntersectionObserver' in window) {
+    const obs = new IntersectionObserver(
+      (entries) => {
+        footerVisible = entries.some((e) => e.isIntersecting);
+        updateRailVisibility();
+      },
+      { threshold: 0.05 }
+    );
+    obs.observe(footer);
+  }
 
   const setViewportOrigin = () => {
     const centerY = window.scrollY + window.innerHeight * 0.45;
@@ -278,13 +305,13 @@ function initSpatialOrientationAndReadingStops(): void {
       const dot = item.querySelector<HTMLElement>('[data-cam-dot]');
       if (i === idx) {
         item.classList.remove('text-[var(--td-text-subtle)]');
-        item.classList.add('text-[var(--td-text)]', 'font-bold');
+        item.classList.add('text-[var(--td-text)]', 'font-bold', 'bg-[var(--td-surface-alt)]');
         if (dot) {
           dot.className = 'h-2 w-2 rounded-full bg-[var(--td-accent)] shadow-[0_0_8px_var(--td-accent)] transition-all';
         }
       } else {
         item.classList.add('text-[var(--td-text-subtle)]');
-        item.classList.remove('text-[var(--td-text)]', 'font-bold');
+        item.classList.remove('text-[var(--td-text)]', 'font-bold', 'bg-[var(--td-surface-alt)]');
         if (dot) {
           dot.className = 'h-1.5 w-1.5 rounded-full bg-[var(--td-border)] transition-all';
         }
@@ -330,9 +357,9 @@ function initSpatialOrientationAndReadingStops(): void {
     } else {
       gsap.set(world, props);
     }
-    if (wearLabel) wearLabel.textContent = 'Put On Headset · Calibrate View';
+    if (wearLabel) wearLabel.textContent = 'Put On Headset · Enter Product View';
     if (statusDot) statusDot.className = 'h-2 w-2 rounded-full bg-amber-400';
-    if (statusText) statusText.textContent = 'DESK TILT ACTIVE · PRESS BUTTON OR SCROLL TO LOCK HEADSET';
+    if (statusText) statusText.textContent = 'DESK TILT ACTIVE · SCROLL THROUGH ORIGIN TO CALIBRATE VIEW';
   };
 
   const flashHud = (message: string) => {
@@ -376,10 +403,10 @@ function initSpatialOrientationAndReadingStops(): void {
         ease: 'elastic.out(1, 0.75)',
         onComplete: () => {
           if (scrollToStory) {
-            const target = document.getElementById('spatial-story');
+            const target = document.getElementById('hero-studio') || document.getElementById('narrative-sequence');
             if (target) {
               gsap.to(window, {
-                duration: 0.85,
+                duration: 0.9,
                 scrollTo: { y: target, offsetY: 84, autoKill: true },
                 ease: 'power3.inOut',
               });
@@ -406,6 +433,7 @@ function initSpatialOrientationAndReadingStops(): void {
 
   applyDeskRestTilt(false);
   setRailActive(0, true);
+  updateRailVisibility();
   wearBtn?.addEventListener('click', toggleDeskHeadset);
 
   // Track which reading-stop checkpoint is currently framed in the viewport
@@ -425,6 +453,7 @@ function initSpatialOrientationAndReadingStops(): void {
     start: 'top top',
     end: 'bottom bottom',
     onUpdate: (self) => {
+      updateRailVisibility();
       const vel = self.getVelocity();
       const absVel = Math.abs(vel);
 

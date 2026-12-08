@@ -5,23 +5,23 @@ import { toast } from 'sonner';
 const TARGETS = [
   {
     id: 'uv',
-    label: 'uv (Recommended)',
-    cmd: 'git clone https://github.com/KVLNK12305/TuneDeck.git\ncd TuneDeck\nuv sync --extra gui\nuv run tunedeck-sidebar --daemon',
+    label: 'uv / pipx (Zero-Venv)',
+    cmd: '# Install GUI, Quick SideDeck, TUI & CLI in one global command:\nuv tool install git+https://github.com/KVLNK12305/TuneDeck.git\n# Create starter config, shortcuts/autostart & activate SideDeck right now:\ntunedeck setup',
   },
   {
     id: 'win',
     label: 'Windows Setup',
-    cmd: 'powershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1\n# Global hotkey: Ctrl+Alt+J · CLI shims added to PATH',
+    cmd: 'uv tool install . && tunedeck setup\n# Or via script from repo:\npowershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1\n# Global hotkey: Ctrl+Alt+J · Start Menu + Startup + Tray SideDeck active',
   },
   {
     id: 'linux',
     label: 'Linux (Any Distro)',
-    cmd: '# Ubuntu, Debian, Fedora, Arch, GNOME, KDE, XFCE, Sway, Hyprland\nchmod +x scripts/install-launcher.sh scripts/setup-hyprland.sh\n./scripts/install-launcher.sh          # XDG launchers + tray autostart + systemd\n# ./scripts/setup-hyprland.sh          # Optional: Hyprland SUPER+J + Caelestia rules',
+    cmd: '# Ubuntu, Debian, Fedora, Arch, GNOME, KDE, XFCE, Sway, Hyprland\nuv tool install . && tunedeck setup    # XDG launchers + autostart + systemd + SideDeck\n# Optional Hyprland SUPER+J + Caelestia rules:\n# ./scripts/setup-hyprland.sh',
   },
   {
     id: 'pip',
-    label: 'pip / python3',
-    cmd: 'python3 -m venv .venv\npython -m pip install -e ".[gui]"\ntunedeck-gui --sim',
+    label: 'pip / Source Dev',
+    cmd: 'python -m pip install .\ntunedeck setup       # activates Quick SideDeck\ntunedeck-gui --sim   # explore Audio Studio without hardware',
   },
 ];
 

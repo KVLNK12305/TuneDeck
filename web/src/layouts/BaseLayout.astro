@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import { CommandMenu } from '../components/CommandMenu';
+import { RepoStatsPill } from '../components/RepoStatsPill';
 
 interface Props {
   title?: string;
@@ -127,6 +128,8 @@ const navLinks = [
             <span id="td-scroll-pct" class="w-7 text-right tabular-nums">0%</span>
           </div>
 
+          <RepoStatsPill variant="nav" client:load />
+
           <CommandMenu client:load />
         </div>
       </div>
@@ -136,9 +139,12 @@ const navLinks = [
       <slot />
     </main>
 
-    <footer class="border-t border-[var(--td-border)] py-8 mt-20">
+    <footer id="td-footer" class="border-t border-[var(--td-border)] py-8 mt-20">
       <div class="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--td-text-subtle)]">
-        <p>TuneDeck · Independent MIT open-source project. Not affiliated with JBL, Harman, or Samsung.</p>
+        <div class="flex flex-col sm:flex-row items-center gap-3 text-center sm:text-left">
+          <p>TuneDeck · Independent MIT open-source project. Not affiliated with JBL, Harman, or Samsung.</p>
+          <RepoStatsPill variant="footer" client:load />
+        </div>
         <div class="flex items-center gap-4">
           <a href="/docs" class="hover:text-[var(--td-text)]">Documentation</a>
           <a href="/docs/safety" class="hover:text-[var(--td-text)]">Hardware Safety</a>

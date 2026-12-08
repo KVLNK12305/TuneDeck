@@ -4,43 +4,36 @@ import { InteractiveDeckStudio } from '../components/InteractiveDeckStudio';
 import { SpotlightCard } from '../components/SpotlightCard';
 import { InstallTabs } from '../components/InstallTabs';
 
-const storyChapters = [
+const narrationSteps = [
   {
-    step: '01 · DESK STATE',
-    axis: 'YAW -8° · PITCH +4°',
-    title: 'Before you put the headset on, audio lives three clicks deep.',
-    body: 'Phone-only companion apps lock EQ curves, ANC toggles, and battery history away from your desktop workflow—while generic OS sliders ignore hardware presets completely.',
-    tag: 'Tilted Off-Axis',
+    step: '01 · THE ANNOYANCE',
+    axis: 'YAW -8° · MOBILE FRICTION',
+    title: 'Hardware on your head. Controls locked on your phone.',
+    body: 'I plugged into Linux and Windows every day with JBL headphones—only to realize toggling TalkThru, ANC, or custom EQ curves meant unlocking my phone mid-focus.',
+    cue: 'Why I started TuneDeck',
   },
   {
-    step: '02 · HEADSET ON',
-    axis: 'CALIBRATING · ROLL SWEEP → 0°',
-    title: 'One hotkey or click snaps the entire workspace into focus.',
-    body: 'Press Ctrl+Alt+J on Windows or SUPER+J on Hyprland. TuneDeck opens a borderless Quick Deck backed by a serialized RFCOMM bridge and native PipeWire / CoreAudio control.',
-    tag: 'RFCOMM + Hotkey Lock',
+    step: '02 · THE DEEP DIVE',
+    axis: 'RFCOMM CH 21 · LUA 5.4',
+    title: 'Reverse-engineered the wire. Built guardrails first.',
+    body: 'Instead of another heavyweight Electron wrapper, I decoded Airoha RACE RFCOMM frames, serialized bridge I/O so Quick Deck and Studio never collide, and wrapped scripting in a 1.5s Lua sandbox.',
+    cue: 'How the core was engineered',
   },
   {
-    step: '03 · INSIDE THE STUDIO',
-    axis: 'YAW +6° · SPLINE STAGE',
-    title: 'Shape 10 parametric bands with real-time headroom protection.',
-    body: 'Drag direct-manipulation bezier nodes across 32 Hz – 16 kHz, swap Lua-scripted Focus or Late-Night curves, and watch pre-amp trim prevent digital clipping.',
-    tag: '10-Band Spline EQ',
-  },
-  {
-    step: '04 · ANY OS, ANY DISTRO',
+    step: '03 · ONE INSTALL',
     axis: 'LEVEL · 0° LOCKED',
-    title: 'Ubuntu, Fedora, Debian, Arch, GNOME, KDE, Hyprland, or Windows 11.',
-    body: 'No Electron shell spam: native BlueZ D-Bus & UPower on Linux (with bluetoothctl fallback) and Win32 SetupAPI & CoreAudio COM on Windows.',
-    tag: 'Cross-Platform Native',
+    title: 'No venv choreography. Just install once and press Ctrl+Alt+J.',
+    body: 'One package delivers Audio Studio, Quick SideDeck, Terminal UI, and CLI across Ubuntu, Debian, Fedora, Arch, Hyprland, GNOME, KDE, and Windows 11—ready right after tunedeck setup.',
+    cue: 'Handing controls to you below ↓',
   },
 ];
 
 const loaderBars = Array.from({ length: 18 }, (_, i) => i);
 const cameraStops = [
-  { id: 'hero-intro', label: '01 · Overview' },
-  { id: 'hero-studio', label: '02 · Live Deck' },
-  { id: 'spatial-story', label: '03 · Spatial Story' },
-  { id: 'showcase', label: '04 · Architecture' },
+  { id: 'hero-intro', label: '01 · Prologue' },
+  { id: 'narrative-sequence', label: '02 · Origin' },
+  { id: 'hero-studio', label: '03 · Product' },
+  { id: 'showcase', label: '04 · Craft' },
   { id: 'install', label: '05 · Install' },
 ];
 ---
@@ -57,9 +50,7 @@ const cameraStops = [
       class="pointer-events-none absolute h-80 w-80 rounded-full bg-[var(--td-accent)]/20 blur-[110px]"
     />
 
-    <!-- Top split shutter visual cue -->
     <div id="td-loader-core" class="relative z-10 flex flex-col items-center max-w-md w-full text-center">
-      <!-- Radial frequency dial + emblem -->
       <div class="relative flex items-center justify-center h-28 w-28">
         <svg class="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
           <circle
@@ -90,7 +81,6 @@ const cameraStops = [
         />
       </div>
 
-      <!-- 18-band Acoustic Sweep Spectrum -->
       <div class="mt-6 flex items-end justify-center gap-1 h-9 px-4">
         {loaderBars.map((bar) => (
           <span
@@ -101,7 +91,6 @@ const cameraStops = [
         ))}
       </div>
 
-      <!-- Frequency & Stage Telemetry -->
       <div class="mt-5 flex items-center justify-between w-full max-w-xs text-[11px] font-mono text-[var(--td-text-muted)] border-b border-white/10 pb-2">
         <span id="td-loader-freq" class="text-[var(--td-secondary)] font-bold tabular-nums">32 Hz</span>
         <span id="td-loader-step" class="truncate px-2">PROBING RFCOMM STACK</span>
@@ -118,7 +107,6 @@ const cameraStops = [
     </div>
 
     <script is:inline>
-      // Never block paint for users with prefers-reduced-motion
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         var el = document.getElementById('td-preloader');
         if (el) el.style.display = 'none';
@@ -126,7 +114,7 @@ const cameraStops = [
     </script>
   </div>
 
-  <!-- Calibration Shockwave Flash Overlay (driven when "Put On Headset" is pressed) -->
+  <!-- Calibration Shockwave Flash Overlay -->
   <div
     id="td-vr-hud"
     aria-live="polite"
@@ -135,36 +123,37 @@ const cameraStops = [
     <div class="rounded-full border border-[var(--td-accent)]/60 bg-[var(--td-bg)]/85 px-6 py-3 backdrop-blur-xl shadow-[0_0_60px_rgba(255,102,0,0.35)] flex items-center gap-3">
       <span class="h-2.5 w-2.5 rounded-full bg-[var(--td-accent)] animate-ping" />
       <span id="td-vr-hud-text" class="text-xs sm:text-sm font-mono font-bold tracking-wider uppercase text-[var(--td-text)]">
-        SPATIAL ORIENTATION LOCKED · ANC READY
+        SPATIAL ORIENTATION LOCKED · ENTERING PRODUCT VIEW
       </span>
     </div>
   </div>
 
-  <!-- Floating Camera Reading-Stop Telemetry Rail (desktop right edge) -->
+  <!-- Non-Obstructing Bottom Camera Reading-Stop Pill -->
   <aside
     id="td-camera-rail"
     aria-label="Camera reading stops"
-    class="hidden xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-2"
+    class="hidden md:flex fixed bottom-4 left-1/2 -translate-x-1/2 z-30 items-center transition-all duration-300 opacity-0 pointer-events-none translate-y-2"
   >
-    <div class="rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)]/80 px-3 py-2.5 backdrop-blur-xl shadow-lg">
-      <div class="flex items-center justify-end gap-2 pb-2 mb-2 border-b border-[var(--td-border)]">
+    <div class="flex items-center gap-3 rounded-full border border-[var(--td-border)] bg-[var(--td-surface)]/85 px-3.5 py-1.5 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+      <div class="flex items-center gap-2 pr-2.5 border-r border-[var(--td-border)]">
         <span id="td-cam-state-dot" class="h-2 w-2 rounded-full bg-emerald-400" />
-        <span id="td-cam-state-text" class="text-[10px] font-mono font-bold tracking-wider text-[var(--td-text)]">
-          CAM LOCKED
+        <span id="td-cam-state-text" class="text-[10px] font-mono font-bold tracking-wider text-[var(--td-text)] whitespace-nowrap">
+          STOP 01 · READING
         </span>
       </div>
-      <div class="flex flex-col items-end gap-1.5">
+      <div class="flex items-center gap-2">
         {cameraStops.map((stop, idx) => (
           <a
             href={`#${stop.id}`}
+            title={stop.label}
             data-cam-rail-item={idx}
-            class="group flex items-center gap-2 text-[10px] font-mono text-[var(--td-text-subtle)] hover:text-[var(--td-text)] transition-colors"
+            class="group inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-mono text-[var(--td-text-subtle)] hover:text-[var(--td-text)] transition-colors"
           >
-            <span class="opacity-80 group-hover:opacity-100">{stop.label}</span>
             <span
               data-cam-dot
               class="h-1.5 w-1.5 rounded-full bg-[var(--td-border)] transition-all"
             />
+            <span class="hidden lg:inline">{stop.label.split(' · ')[0]}</span>
           </a>
         ))}
       </div>
@@ -173,15 +162,15 @@ const cameraStops = [
 
   <div id="td-spatial-perspective" style="perspective: 1650px; overflow-x: clip;">
     <div id="td-spatial-world" class="will-change-transform">
-      <!-- Hero -->
+      <!-- ACT 1: Directive Prologue -->
       <section
         id="hero-intro"
-        data-reading-stop="01 · HERO OVERVIEW"
+        data-reading-stop="01 · PROLOGUE"
         class="relative overflow-hidden td-grid-bg border-b border-[var(--td-border)]"
       >
         <div data-gsap="hero-glow" class="pointer-events-none absolute inset-x-0 -top-24 mx-auto h-72 max-w-3xl rounded-full bg-[var(--td-accent)]/15 blur-[110px]" />
 
-        <div class="relative mx-auto max-w-6xl px-4 sm:px-6 pt-14 pb-16">
+        <div class="relative mx-auto max-w-5xl px-4 sm:px-6 pt-16 pb-20">
           <div class="flex flex-col items-center text-center max-w-3xl mx-auto">
             <a
               href="/docs"
@@ -192,15 +181,15 @@ const cameraStops = [
               <span>v0.4.0 · Linux (GNOME · KDE · Hyprland · Sway) &amp; Windows 11</span>
             </a>
 
-            <h1 data-gsap="hero" class="mt-6 text-4xl sm:text-6xl font-black tracking-tight leading-[1.06]">
-              Your JBL Headset, <span class="text-[var(--td-accent)]">Desktop-Native</span> &amp; Scriptable.
+            <h1 data-gsap="hero" class="mt-7 text-4xl sm:text-6xl font-black tracking-tight leading-[1.05]">
+              Put On Your Headset. <span class="text-[var(--td-accent)]">Leave Your Phone</span> On The Desk.
             </h1>
 
-            <p data-gsap="hero" class="mt-5 text-base sm:text-lg text-[var(--td-text-muted)] max-w-2xl leading-relaxed">
-              TuneDeck replaces clunky mobile-only companion apps with a Qt6 Audio Studio, a Lua-customizable Quick Tray Deck, a Textual TUI, and a scriptable CLI over Bluetooth RFCOMM.
+            <p data-gsap="hero" class="mt-6 text-base sm:text-lg text-[var(--td-text-muted)] max-w-2xl leading-relaxed">
+              Every time you sat at your desktop with JBL headphones, Noise Mode and EQ lived inside a mobile-only app. <strong class="text-[var(--td-text)]">TuneDeck</strong> brings them straight to your OS—Qt6 Audio Studio, Lua Quick SideDeck, TUI, and CLI in one native install.
             </p>
 
-            <div data-gsap="hero" class="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <div data-gsap="hero" class="mt-8 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 id="td-wear-headset-btn"
@@ -208,13 +197,13 @@ const cameraStops = [
                 class="group inline-flex items-center gap-2 rounded-full bg-[var(--td-accent)] px-6 py-2.5 text-xs sm:text-sm font-bold text-[var(--td-accent-text)] shadow-lg hover:opacity-95 transition-all cursor-pointer"
               >
                 <span class="inline-block transition-transform group-hover:scale-110">🎧</span>
-                <span id="td-wear-headset-label">Put On Headset · Calibrate View</span>
+                <span id="td-wear-headset-label">Put On Headset · Enter Product View</span>
               </button>
               <a
                 href="#install"
                 class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-5 py-2.5 text-xs sm:text-sm font-bold text-[var(--td-text)] hover:border-[var(--td-accent)] transition-colors"
               >
-                Install
+                One-Command Install
               </a>
               <a
                 href="/docs"
@@ -224,32 +213,26 @@ const cameraStops = [
               </a>
             </div>
 
-            <!-- Live VR / Spatial Axis Readout Pill -->
             <div
               data-gsap="hero"
-              class="mt-5 inline-flex items-center gap-2.5 rounded-full border border-[var(--td-border)] bg-[var(--td-surface)]/80 px-3.5 py-1 text-[11px] font-mono text-[var(--td-text-muted)]"
+              class="mt-6 inline-flex items-center gap-2.5 rounded-full border border-[var(--td-border)] bg-[var(--td-surface)]/80 px-3.5 py-1 text-[11px] font-mono text-[var(--td-text-muted)]"
             >
               <span id="td-orientation-dot" class="h-2 w-2 rounded-full bg-amber-400" />
-              <span id="td-orientation-status">DESK TILT ACTIVE · PRESS BUTTON OR SCROLL TO LOCK HEADSET</span>
+              <span id="td-orientation-status">DESK TILT ACTIVE · SCROLL THROUGH ORIGIN TO CALIBRATE VIEW</span>
             </div>
-          </div>
-
-          <!-- Interactive Live Island (Reading Stop #2) -->
-          <div id="hero-studio" data-gsap="hero-studio" data-reading-stop="02 · LIVE DECK" class="mt-12">
-            <InteractiveDeckStudio client:load />
           </div>
         </div>
       </section>
 
-      <!-- Spatial Storytelling Sequence: Screen Orientation Shifts Across Story Beats -->
-      <section id="spatial-story" data-reading-stop="03 · SPATIAL STORY" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
-        <div data-gsap="section-head" class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+      <!-- ACT 2: Directive Origin Narration (Why & How TuneDeck Exists) -->
+      <section id="narrative-sequence" data-reading-stop="02 · ORIGIN" class="mx-auto max-w-6xl px-4 sm:px-6 pt-16">
+        <div data-gsap="section-head" class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div class="max-w-2xl">
             <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">
-              Spatial Walkthrough · Camera Reading Stops
+              Why &amp; How TuneDeck Started
             </div>
             <h2 class="mt-2 text-2xl sm:text-4xl font-extrabold tracking-tight">
-              Scroll to pilot the camera — it brakes cleanly when you pause to read.
+              Three steps from desktop frustration to one global command.
             </h2>
           </div>
           <div class="inline-flex items-center gap-2 self-start md:self-auto rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-3.5 py-1.5 text-[11px] font-mono text-[var(--td-secondary)]">
@@ -258,35 +241,60 @@ const cameraStops = [
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-5" style="perspective: 1200px;">
-          {storyChapters.map((ch, idx) => (
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5" style="perspective: 1200px;">
+          {narrationSteps.map((step, idx) => (
             <div
               data-gsap="story-beat"
               data-story-idx={idx}
-              class="rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)]/85 p-6 backdrop-blur-md transition-colors hover:border-[var(--td-accent)]/60 will-change-transform"
+              class="flex flex-col justify-between rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)]/85 p-6 backdrop-blur-md transition-colors hover:border-[var(--td-accent)]/60 will-change-transform"
             >
-              <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
-                <span class="font-bold text-[var(--td-accent)]">{ch.step}</span>
-                <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface-alt)] px-2.5 py-0.5 text-[var(--td-text-muted)]">
-                  {ch.axis}
-                </span>
+              <div>
+                <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <span class="font-bold text-[var(--td-accent)]">{step.step}</span>
+                  <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface-alt)] px-2.5 py-0.5 text-[var(--td-text-muted)]">
+                    {step.axis}
+                  </span>
+                </div>
+                <h3 class="mt-3 text-lg font-bold tracking-tight text-[var(--td-text)]">
+                  {step.title}
+                </h3>
+                <p class="mt-2 text-xs sm:text-sm leading-relaxed text-[var(--td-text-muted)]">
+                  {step.body}
+                </p>
               </div>
-              <h3 class="mt-3 text-lg sm:text-xl font-bold tracking-tight text-[var(--td-text)]">
-                {ch.title}
-              </h3>
-              <p class="mt-2 text-xs sm:text-sm leading-relaxed text-[var(--td-text-muted)]">
-                {ch.body}
-              </p>
-              <div class="mt-4 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--td-secondary)]">
+              <div class="mt-5 pt-3 border-t border-[var(--td-border)] flex items-center gap-2 text-[11px] font-semibold text-[var(--td-secondary)]">
                 <span class="h-1.5 w-1.5 rounded-full bg-[var(--td-secondary)]" />
-                <span>{ch.tag}</span>
+                <span>{step.cue}</span>
               </div>
             </div>
           ))}
         </div>
       </section>
 
-      <!-- Bento Showcase (Reading Stop #4) -->
+      <!-- ACT 3: The Product View (Interactive Studio & Quick Deck Transition) -->
+      <section id="hero-studio" data-reading-stop="03 · PRODUCT VIEW" class="mx-auto max-w-6xl px-4 sm:px-6 pt-16 pb-4">
+        <div data-gsap="section-head" class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+          <div>
+            <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">
+              The Product View · Interactive Sandbox
+            </div>
+            <h2 class="mt-2 text-2xl sm:text-4xl font-extrabold tracking-tight">
+              Now take the controls directly.
+            </h2>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-[var(--td-text-muted)]">
+            <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-2.5 py-1">tunedeck-gui</span>
+            <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-2.5 py-1">tunedeck-sidebar</span>
+            <span class="rounded-full border border-[var(--td-border)] bg-[var(--td-surface)] px-2.5 py-1">tunedeck cli</span>
+          </div>
+        </div>
+
+        <div data-gsap="hero-studio">
+          <InteractiveDeckStudio client:load />
+        </div>
+      </section>
+
+      <!-- ACT 4: Bento Showcase -->
       <section id="showcase" data-reading-stop="04 · ARCHITECTURE" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
         <div data-gsap="section-head" class="max-w-2xl mb-10">
           <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">Architecture &amp; Craft</div>
@@ -425,13 +433,13 @@ const cameraStops = [
         </div>
       </section>
 
-      <!-- Install Section (Reading Stop #5) -->
+      <!-- ACT 5: Install Section -->
       <section id="install" data-reading-stop="05 · INSTALL" class="mx-auto max-w-6xl px-4 sm:px-6 pt-20">
         <div data-gsap="section-head" class="max-w-2xl mb-6">
           <div class="text-xs font-bold uppercase tracking-widest text-[var(--td-accent)]">Quick Start</div>
-          <h2 class="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">Install in seconds on any Linux, Windows, or macOS</h2>
+          <h2 class="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">Install once on any Linux, Windows, or macOS — zero venv needed</h2>
           <p class="mt-2 text-sm text-[var(--td-text-muted)]">
-            Works out of the box with <code>uv</code>, <code>pip</code>, and <code>python3</code>. Use <code>--sim</code> anytime to explore without physical hardware.
+            GUI, Quick SideDeck, TUI, and CLI install together cleanly. Run <code>tunedeck setup</code> once and press <code>Ctrl+Alt+J</code>.
           </p>
         </div>
         <div data-gsap="install-reveal">

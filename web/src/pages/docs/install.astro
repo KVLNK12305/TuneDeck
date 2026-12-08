@@ -31,9 +31,13 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
 >
   <h1>Installation &amp; Setup</h1>
   <p>
-    Choose the installation path that matches your operating system and desktop environment. We
-    recommend <strong><code>uv</code></strong> for isolated CLI/GUI binaries and the platform
-    installer scripts for global hotkeys and native app shortcuts.
+    TuneDeck bundles the <strong>Audio Studio (<code>tunedeck-gui</code>)</strong>,
+    <strong>Quick SideDeck (<code>tunedeck-sidebar</code>)</strong>,
+    <strong>Terminal UI (<code>tunedeck</code>)</strong>, and <strong>CLI</strong> in a single
+    package — no manual virtual environment activation needed. Install once with
+    <code>uv tool install</code>, <code>pipx install</code>, or <code>pip install</code>, then run
+    <code>tunedeck setup</code> to configure shortcuts, autostart, and activate the SideDeck right
+    away.
   </p>
 
   <InstallTabs client:load />
