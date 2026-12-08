@@ -1,0 +1,82 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import { InstallTabs } from '../../components/InstallTabs';
+
+const winInstallCmds = `# Standard installation (Desktop + Start Menu icons, PATH shims, Startup, Ctrl+Alt+J)
+powershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1
+
+# Optional flags:
+#   -NoStartup    Skip adding TuneDeck to Windows login startup
+#   -NoDesktop    Skip creating Desktop shortcuts
+#   -NoPath       Skip adding %LOCALAPPDATA%\\Programs\\TuneDeck to user PATH
+#   -Uninstall    Remove installed shims, shortcuts, and startup entries`;
+
+const linuxInstallCmds = `# Universal Linux desktop installer (Ubuntu, Debian, Fedora, Arch, GNOME, KDE, XFCE, Sway, SteamOS)
+bash ./scripts/install-launcher.sh
+
+# Optional: Arch / Hyprland + Caelestia SUPER+J & window rules
+bash ./scripts/setup-hyprland.sh`;
+
+const devCommands = `# Override Bluetooth MAC address explicitly
+JBL_BD="AA:BB:CC:DD:EE:FF" tunedeck status
+
+# Enable experimental write / probe features when supported by your profile
+TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
+---
+
+<DocsLayout
+  title="Installation & Setup"
+  description="Install TuneDeck via uv, pip, Windows installer, or Arch + Hyprland scripts."
+  active="install"
+>
+  <h1>Installation &amp; Setup</h1>
+  <p>
+    Choose the installation path that matches your operating system and desktop environment. We
+    recommend <strong><code>uv</code></strong> for isolated CLI/GUI binaries and the platform
+    installer scripts for global hotkeys and native app shortcuts.
+  </p>
+
+  <InstallTabs client:load />
+
+  <h2>Windows Setup (<code>scripts\install-windows.ps1</code>)</h2>
+  <p>
+    On Windows, TuneDeck includes a PowerShell setup script that provisions a dedicated installation
+    experience without requiring manual terminal wrappers every time you want to adjust ANC or EQ:
+  </p>
+  <ul>
+    <li>Generates crisp multi-resolution <code>.ico</code> assets for shortcuts.</li>
+    <li>
+      Creates Start Menu and Desktop shortcuts for <strong>TuneDeck Studio</strong> and
+      <strong>TuneDeck Quick Deck</strong>.
+    </li>
+    <li>
+      Installs CLI shims (<code>tunedeck</code>, <code>tunedeck-gui</code>,
+      <code>tunedeck-sidebar</code>, <code>tunedeck-tui</code>, <code>jblpc</code>) into your
+      user <code>PATH</code>.
+    </li>
+    <li>
+      Registers optional Windows login startup and global hotkeys (<code>Ctrl+Alt+J</code> by
+      default, customizable via <code>%APPDATA%\tunedeck\init.lua</code>).
+    </li>
+  </ul>
+  <pre><code set:text={winInstallCmds} /></pre>
+
+  <h2>Linux (Ubuntu, Debian, Fedora, Arch &amp; More)</h2>
+  <p>
+    TuneDeck supports <strong>any Linux distribution</strong> running PipeWire (<code>wpctl</code>),
+    PulseAudio (<code>pactl</code>), or ALSA (<code>amixer</code>) along with BlueZ/UPower. Run
+    <code>scripts/install-launcher.sh</code> to register desktop entries, <code>~/.local/bin</code>
+    shims, XDG tray autostart (with automatic <code>anchor = "auto"</code> placement on
+    non-Hyprland desktops like GNOME, KDE Plasma, XFCE, Sway, or Cosmic), and an optional
+    <code>systemd --user</code> daemon. For Hyprland / Caelestia setups,
+    <code>scripts/setup-hyprland.sh</code> additionally adds <code>SUPER + J</code> and window
+    rules.
+  </p>
+  <pre><code set:text={linuxInstallCmds} /></pre>
+
+  <h2>Environment Variables</h2>
+  <p>
+    Two optional environment variables control target selection and guarded experimental operations:
+  </p>
+  <pre><code set:text={devCommands} /></pre>
+</DocsLayout>

@@ -1,0 +1,105 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Hardware Safety & Battery"
+  description="Lua sandbox isolation, digital headroom protection, experimental gating, and battery telemetry accuracy."
+  active="safety"
+>
+  <h1>Hardware Safety &amp; Battery</h1>
+  <p>
+    Controlling physical Bluetooth audio hardware requires defensive software engineering. TuneDeck
+    separates user scripting, EQ gain curves, experimental probes, and battery estimation behind
+    strict boundaries.
+  </p>
+
+  <h2>Sandboxed Lua Isolation</h2>
+  <p>
+    User scripts in <code>init.lua</code> execute inside a restricted Lua VM (enforced in
+    <code>jblpc/lua_engine.py</code>):
+  </p>
+  <ul>
+    <li>
+      <strong>Blocked Dangerous Libraries:</strong> <code>os.execute</code>, <code>io</code>, and
+      <code>debug</code> introspection are stripped from the global environment.
+    </li>
+    <li>
+      <strong>Execution Timeout:</strong> Any Lua hook or callback is bounded by a
+      <strong>1.5 second</strong> (<code>LUA_EXEC_TIMEOUT_S = 1.5</code>) execution limit to
+      prevent UI stalls or infinite loops.
+    </li>
+    <li>
+      <strong>Hardware Rate Limiting:</strong> Outbound hardware mutations enforce a
+      <strong>250 ms minimum interval</strong> (<code>MIN_HARDWARE_CMD_INTERVAL = 0.25</code>)
+      between commands so rapid slider drags or loops cannot flood a headset's RFCOMM link.
+    </li>
+    <li>
+      <strong>No Raw Arbitrary Opcodes:</strong> Scripts must use validated semantic actions rather
+      than injecting unvalidated Bluetooth packet bytes.
+    </li>
+    <li>
+      <strong>Allowlisted Hyprland Dispatches:</strong> <code>hypr_dispatch</code> permits only
+      <code>notify</code>, <code>togglespecialworkspace</code>, <code>workspace</code>, and
+      <code>focuswindow</code>.
+    </li>
+  </ul>
+
+  <h2>Digital Headroom &amp; Experimental Gating</h2>
+  <ul>
+    <li>
+      <strong>Headroom Trim:</strong> When boosting positive EQ bands in Audio Studio, TuneDeck
+      calculates pre-amp trim headroom to minimize digital clipping before hardware EQ writeout.
+    </li>
+    <li>
+      <strong><code>TUNEDECK_EXPERIMENTAL=1</code>:</strong> Unverified or model-specific write
+      paths remain locked unless explicitly enabled by the user.
+    </li>
+  </ul>
+
+  <h2>Battery Probe &amp; Telemetry Transparency</h2>
+  <p>
+    TuneDeck never fabricates hardware readings when an OS Bluetooth stack or headset firmware does
+    not expose them.
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Platform / Source</th>
+        <th>How TuneDeck Reads Battery</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Linux</strong></td>
+        <td>BlueZ / UPower DBus battery properties (verified)</td>
+      </tr>
+      <tr>
+        <td><strong>Windows</strong></td>
+        <td>PnP device property key <code>&#123;104EA319-6EE2-4701-BD47-8DDBF425BBE5&#125; 2</code></td>
+      </tr>
+      <tr>
+        <td><strong>macOS</strong></td>
+        <td><code>system_profiler</code> Bluetooth battery metadata</td>
+      </tr>
+      <tr>
+        <td><strong>RACE Fallback</strong></td>
+        <td><code>0x0403</code> / <code>0x0402</code> protocol fallback when supported</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <blockquote>
+    <strong>What TuneDeck does NOT claim to read directly:</strong> Separate TWS trio hardware
+    levels (Left/Right/Case simultaneously where unexposed by OS), charging state flags, raw
+    hardware cycle counts, cell voltage/temperature, or battery telemetry on Speakers / PartyBox
+    models without telemetry support.
+  </blockquote>
+
+  <p>
+    Instead, <code>jblpc/health.py</code> observes real battery percentage transitions over local
+    sessions to compute <strong>Equivalent Full Cycles (EFC)</strong>, smoothed discharge rates,
+    and long-term retention estimates — clearly presented as session-derived analytics rather than
+    raw BMS registers.
+  </p>
+</DocsLayout>

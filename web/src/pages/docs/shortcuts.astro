@@ -1,0 +1,151 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+
+const winHotkeysLua = `sidebar = {
+  -- Primary global toggle shortcut
+  hotkey = "Ctrl+Alt+J",
+
+  -- Optional granular global hotkeys mapped to TuneDeck actions
+  hotkeys = {
+    ["Ctrl+Alt+N"] = "cycle_noise",
+    ["Ctrl+Alt+E"] = "cycle_eq",
+    ["Ctrl+Alt+M"] = "toggle_mute",
+    ["Ctrl+Alt+S"] = "studio",
+  },
+}`;
+
+const hyprLuaSnippet = `-- ~/.config/caelestia/hypr-user.lua
+-- Bind SUPER + J to toggle TuneDeck Quick Deck
+bind("SUPER", "J", "exec", "tunedeck-sidebar --toggle")`;
+---
+
+<DocsLayout
+  title="Shortcuts & Mappings"
+  description="Global hotkeys on Windows and Hyprland, plus keyboard mappings for Quick Deck, Studio, and TUI."
+  active="shortcuts"
+>
+  <h1>Shortcuts &amp; Mappings</h1>
+  <p>
+    TuneDeck is built for keyboard-first audio control: pop open the Quick Deck from anywhere,
+    cycle noise modes or EQ presets without touching your mouse, or drive the full Audio Studio and
+    Textual TUI entirely from the keyboard.
+  </p>
+
+  <h2>Global Shortcuts (Windows &amp; Hyprland)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Platform</th>
+        <th>Default Binding</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Windows</strong></td>
+        <td><code>Ctrl+Alt+J</code></td>
+        <td>Toggle Quick Deck overlay visibility (configurable in <code>init.lua</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Hyprland / Caelestia</strong></td>
+        <td><code>SUPER + J</code></td>
+        <td>Toggle <code>tunedeck-sidebar</code> with <code>popin 85%</code> animation rule</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Supported <code>sidebar.hotkeys</code> Targets (Windows)</h3>
+  <p>
+    Beyond the primary <code>sidebar.hotkey</code> toggle, you can bind any combination in
+    <code>sidebar.hotkeys</code> to the following built-in targets or custom Lua actions:
+  </p>
+  <ul>
+    <li><code>toggle</code>, <code>show</code>, <code>hide</code> — control Quick Deck visibility</li>
+    <li><code>cycle_noise</code>, <code>anc</code>, <code>ambient</code>, <code>talkthru</code>, <code>noise_off</code> — noise control</li>
+    <li><code>cycle_eq</code> — cycle through your configured EQ curves</li>
+    <li><code>toggle_mute</code> — mute/unmute active playback volume</li>
+    <li><code>studio</code> / <code>eq</code>, <code>health</code> — open Audio Studio or Battery Health view</li>
+    <li><code>reload</code> — reload <code>init.lua</code> without restarting</li>
+    <li><code>action:&lt;id&gt;</code> — execute any custom action tile defined in <code>actions</code></li>
+  </ul>
+  <pre><code set:text={winHotkeysLua} /></pre>
+
+  <h3>Hyprland / Caelestia Window Snippet</h3>
+  <pre><code set:text={hyprLuaSnippet} /></pre>
+
+  <h2>Quick Deck (Sidebar) Keybindings</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Key</th>
+        <th>Behavior</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>1</code> – <code>4</code></td>
+        <td>Switch directly between noise modes (ANC, Ambient Aware, TalkThru, Off)</td>
+      </tr>
+      <tr>
+        <td><code>N</code></td>
+        <td>Cycle to the next active Noise Control mode</td>
+      </tr>
+      <tr>
+        <td><code>E</code></td>
+        <td>Cycle to the next EQ preset</td>
+      </tr>
+      <tr>
+        <td><code>M</code></td>
+        <td>Toggle audio mute</td>
+      </tr>
+      <tr>
+        <td><code>+</code> / <code>-</code> or <code>Up</code> / <code>Down</code></td>
+        <td>Step volume up or down</td>
+      </tr>
+      <tr>
+        <td><code>Ctrl+K</code></td>
+        <td>Open Quick Deck command / preset switcher</td>
+      </tr>
+      <tr>
+        <td><code>Ctrl+E</code></td>
+        <td>Open full Audio Studio EQ window</td>
+      </tr>
+      <tr>
+        <td><code>Ctrl+R</code> / <code>F5</code></td>
+        <td>Refresh device state and reload Lua configuration</td>
+      </tr>
+      <tr>
+        <td><code>Esc</code></td>
+        <td>Dismiss Quick Deck overlay</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Audio Studio &amp; Textual TUI Bindings</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Surface</th>
+        <th>Key</th>
+        <th>Behavior</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Audio Studio</strong></td>
+        <td><code>Ctrl+K</code></td>
+        <td>Jump to preset / action command palette</td>
+      </tr>
+      <tr>
+        <td><strong>Audio Studio</strong></td>
+        <td><code>Ctrl+S</code></td>
+        <td>Save active 10-band EQ curve to your current preset</td>
+      </tr>
+      <tr>
+        <td><strong>Textual TUI</strong></td>
+        <td>Arrows / Tab / Enter / <code>q</code></td>
+        <td>Navigate controls, adjust bands/sliders, and exit cleanly</td>
+      </tr>
+    </tbody>
+  </table>
+</DocsLayout>
