@@ -14,11 +14,13 @@ Supports:
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -90,6 +92,8 @@ def _win_run_vol(action_expr: str) -> Optional[str]:
             [pwsh, "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=4,
             creationflags=flags,
         )
@@ -109,6 +113,136 @@ def _win_pycaw_endpoint():
         return None
 
 
+class _WinGuid(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    @classmethod
+    def from_str(cls, text: str) -> "_WinGuid":
+        u = uuid.UUID(text)
+        return cls(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+
+def _win_vtbl_call(ptr: ctypes.c_void_p, index: int, restype, *argtypes):
+    vtbl = ctypes.cast(
+        ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    fn_type = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
+    return fn_type(vtbl[index])
+
+
+def _win_com_volume_op(op: str, value: Optional[int] = None):
+    """Execute Windows CoreAudio endpoint volume operations in-process via ctypes COM."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        from ctypes import wintypes
+
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoCreateInstance.argtypes = [
+            ctypes.POINTER(_WinGuid),
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(_WinGuid),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+
+        # COINIT_APARTMENTTHREADED = 2; RPC_E_CHANGED_MODE = -2147417850 means COM is already initialized
+        hr_init = ole32.CoInitializeEx(None, 2)
+        did_init = hr_init in (0, 1)
+        if hr_init not in (0, 1, -2147417850):
+            return None
+
+        p_enum = ctypes.c_void_p()
+        p_dev = ctypes.c_void_p()
+        p_ep = ctypes.c_void_p()
+        try:
+            clsid_enum = _WinGuid.from_str("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+            iid_enum = _WinGuid.from_str("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+            iid_ep = _WinGuid.from_str("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+            guid_null = _WinGuid.from_str("{00000000-0000-0000-0000-000000000000}")
+
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(clsid_enum), None, 1, ctypes.byref(iid_enum), ctypes.byref(p_enum)
+            )
+            if hr != 0 or not p_enum:
+                return None
+
+            hr = _win_vtbl_call(
+                p_enum, 4, ctypes.c_long, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
+            )(p_enum, 0, 1, ctypes.byref(p_dev))
+            if hr != 0 or not p_dev:
+                return None
+
+            hr = _win_vtbl_call(
+                p_dev,
+                3,
+                ctypes.c_long,
+                ctypes.POINTER(_WinGuid),
+                wintypes.DWORD,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            )(p_dev, ctypes.byref(iid_ep), 1, None, ctypes.byref(p_ep))
+            if hr != 0 or not p_ep:
+                return None
+
+            if op == "get":
+                lvl = ctypes.c_float()
+                muted = wintypes.BOOL()
+                hr_v = _win_vtbl_call(p_ep, 9, ctypes.c_long, ctypes.POINTER(ctypes.c_float))(
+                    p_ep, ctypes.byref(lvl)
+                )
+                hr_m = _win_vtbl_call(p_ep, 15, ctypes.c_long, ctypes.POINTER(wintypes.BOOL))(
+                    p_ep, ctypes.byref(muted)
+                )
+                if hr_v == 0 and hr_m == 0:
+                    return max(0, min(100, int(round(lvl.value * 100)))), bool(muted.value)
+                return None
+
+            if op == "set" and value is not None:
+                scalar = max(0.0, min(1.0, float(value) / 100.0))
+                hr_s = _win_vtbl_call(
+                    p_ep, 7, ctypes.c_long, ctypes.c_float, ctypes.POINTER(_WinGuid)
+                )(p_ep, scalar, ctypes.byref(guid_null))
+                return hr_s == 0
+
+            if op == "toggle_mute":
+                muted = wintypes.BOOL()
+                hr_m = _win_vtbl_call(p_ep, 15, ctypes.c_long, ctypes.POINTER(wintypes.BOOL))(
+                    p_ep, ctypes.byref(muted)
+                )
+                if hr_m != 0:
+                    return None
+                new_m = wintypes.BOOL(0 if muted.value else 1)
+                hr_s = _win_vtbl_call(
+                    p_ep, 14, ctypes.c_long, wintypes.BOOL, ctypes.POINTER(_WinGuid)
+                )(p_ep, new_m, ctypes.byref(guid_null))
+                return hr_s == 0
+        finally:
+            for ptr in (p_ep, p_dev, p_enum):
+                if ptr:
+                    try:
+                        _win_vtbl_call(ptr, 2, ctypes.c_ulong)(ptr)
+                    except Exception:
+                        pass
+            if did_init:
+                try:
+                    ole32.CoUninitialize()
+                except Exception:
+                    pass
+    except Exception:
+        return None
+    return None
+
+
 def get_system_volume() -> tuple[Optional[int], bool]:
     """Return (volume_percent_0_100, is_muted), or (None, False) if unsupported."""
     if sys.platform.startswith("win"):
@@ -119,6 +253,9 @@ def get_system_volume() -> tuple[Optional[int], bool]:
                 return max(0, min(100, pct)), bool(ep.GetMute())
             except Exception:
                 pass
+        com_res = _win_com_volume_op("get")
+        if com_res is not None:
+            return com_res
         out = _win_run_vol("[WinVol]::Get()")
         if out and "|" in out:
             p_str, m_str = out.split("|", 1)
@@ -132,7 +269,7 @@ def get_system_volume() -> tuple[Optional[int], bool]:
         try:
             res = subprocess.run(
                 ["osascript", "-e", "get volume settings"],
-                capture_output=True, text=True, timeout=1.5,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1.5,
             )
             out = res.stdout or ""
             m_vol = re.search(r"output volume:(\d+)", out)
@@ -148,7 +285,7 @@ def get_system_volume() -> tuple[Optional[int], bool]:
         try:
             res = subprocess.run(
                 ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
-                capture_output=True, text=True, timeout=1,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1,
             )
             out = res.stdout or ""
             m = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", out)
@@ -161,11 +298,11 @@ def get_system_volume() -> tuple[Optional[int], bool]:
         try:
             v_res = subprocess.run(
                 ["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
-                capture_output=True, text=True, timeout=1,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1,
             )
             m_res = subprocess.run(
                 ["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
-                capture_output=True, text=True, timeout=1,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1,
             )
             m = re.search(r"(\d+)%", v_res.stdout or "")
             if m:
@@ -176,7 +313,10 @@ def get_system_volume() -> tuple[Optional[int], bool]:
 
     if shutil.which("amixer"):
         try:
-            res = subprocess.run(["amixer", "sget", "Master"], capture_output=True, text=True, timeout=1)
+            res = subprocess.run(
+                ["amixer", "sget", "Master"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1,
+            )
             m = re.search(r"\[(\d+)%\]", res.stdout or "")
             if m:
                 muted = "[off]" in (res.stdout or "").lower()
@@ -199,6 +339,9 @@ def set_system_volume(percent: int) -> bool:
                 return True
             except Exception:
                 pass
+        com_ok = _win_com_volume_op("set", pct)
+        if com_ok is True:
+            return True
         return _win_run_vol(f"[WinVol]::Set({pct})") is not None
 
     if sys.platform == "darwin" and shutil.which("osascript"):
@@ -248,6 +391,9 @@ def toggle_system_mute() -> bool:
                 return True
             except Exception:
                 pass
+        com_ok = _win_com_volume_op("toggle_mute")
+        if com_ok is True:
+            return True
         return _win_run_vol("[WinVol]::ToggleMute()") is not None
 
     if sys.platform == "darwin" and shutil.which("osascript"):

@@ -17,6 +17,7 @@ Protocol frame format (no checksum byte):
 
 import socket
 import struct
+import threading
 import time
 import datetime
 import subprocess
@@ -332,81 +333,87 @@ class BluetoothConnection:
         self.channel = channel
         self._sock: Optional[socket.socket] = None
         self._buffer = b""
+        # Guards _sock and _buffer against concurrent poll/command threads.
+        self._io_lock = threading.RLock()
         self.last_error: Optional[str] = None
 
     @property
     def connected(self) -> bool:
-        return self._sock is not None
+        with self._io_lock:
+            return self._sock is not None
 
     def connect(self, timeout: float = 5.0) -> bool:
         """Establish RFCOMM connection to the device."""
-        if self.connected:
-            return True
+        with self._io_lock:
+            if self._sock is not None:
+                return True
 
-        self.last_error = None
-        if not self.address:
-            self.last_error = "No Bluetooth address specified."
-            return False
+            self.last_error = None
+            if not self.address:
+                self.last_error = "No Bluetooth address specified."
+                return False
 
-        if not is_valid_mac(self.address):
-            self.last_error = f"Invalid Bluetooth MAC address: '{self.address}'."
-            return False
+            if not is_valid_mac(self.address):
+                self.last_error = f"Invalid Bluetooth MAC address: '{self.address}'."
+                return False
 
-        unsupported = rfcomm_unsupported_reason()
-        if unsupported:
-            self.last_error = unsupported
-            return False
+            unsupported = rfcomm_unsupported_reason()
+            if unsupported:
+                self.last_error = unsupported
+                return False
 
-        try:
-            sock = socket.socket(
-                socket.AF_BLUETOOTH,
-                socket.SOCK_STREAM,
-                socket.BTPROTO_RFCOMM
-            )
-            sock.settimeout(timeout)
-            sock.connect((self.address, self.channel))
-            self._sock = sock
-            self._buffer = b""
-            return True
-        except PermissionError as e:
-            self._sock = None
-            self.last_error = f"Permission denied accessing Bluetooth socket: {e}"
-            return False
-        except ConnectionRefusedError as e:
-            self._sock = None
-            self.last_error = f"Connection refused by {self.address} on RFCOMM channel {self.channel}: {e}"
-            return False
-        except (socket.timeout, TimeoutError) as e:
-            self._sock = None
-            self.last_error = f"Connection timeout after {timeout}s connecting to {self.address}: {e}"
-            return False
-        except (OSError, socket.error) as e:
-            self._sock = None
-            self.last_error = f"Failed to connect to {self.address}: {e}"
-            return False
+            try:
+                sock = socket.socket(
+                    socket.AF_BLUETOOTH,
+                    socket.SOCK_STREAM,
+                    socket.BTPROTO_RFCOMM
+                )
+                sock.settimeout(timeout)
+                sock.connect((self.address, self.channel))
+                self._sock = sock
+                self._buffer = b""
+                return True
+            except PermissionError as e:
+                self._sock = None
+                self.last_error = f"Permission denied accessing Bluetooth socket: {e}"
+                return False
+            except ConnectionRefusedError as e:
+                self._sock = None
+                self.last_error = f"Connection refused by {self.address} on RFCOMM channel {self.channel}: {e}"
+                return False
+            except (socket.timeout, TimeoutError) as e:
+                self._sock = None
+                self.last_error = f"Connection timeout after {timeout}s connecting to {self.address}: {e}"
+                return False
+            except (OSError, socket.error) as e:
+                self._sock = None
+                self.last_error = f"Failed to connect to {self.address}: {e}"
+                return False
 
     def disconnect(self):
         """Close the RFCOMM connection."""
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError as e:
-                self.last_error = f"Error closing socket: {e}"
-            self._sock = None
-            self._buffer = b""
+        with self._io_lock:
+            if self._sock:
+                try:
+                    self._sock.close()
+                except OSError as e:
+                    self.last_error = f"Error closing socket: {e}"
+                self._sock = None
+                self._buffer = b""
 
     def send(self, data: bytes) -> bool:
         """Send raw bytes over the RFCOMM socket."""
-        if not self.connected:
-            self.last_error = "Cannot send: not connected."
-            return False
-        try:
-            self._sock.sendall(data)
-            return True
-        except (OSError, socket.error) as e:
-            self.last_error = f"Send error: {e}"
-            self.disconnect()
-            return False
+        with self._io_lock:
+            if self._sock is None:
+                self.last_error = "Cannot send: not connected."
+                return False
+            try:
+                self._sock.sendall(data)
+                return True
+            except (OSError, socket.error) as e:
+                self.last_error = f"Send error: {e}"
+                self.disconnect()
+                return False
 
     def send_command(self, opcode: int, payload: bytes = b"") -> bool:
         """Build and send a protocol command."""
@@ -414,40 +421,42 @@ class BluetoothConnection:
 
     def receive(self, timeout: float = 2.0) -> list[Frame]:
         """Receive and parse protocol frames non-blocking with timeout."""
-        if not self.connected:
-            return []
+        with self._io_lock:
+            sock = self._sock
+            if sock is None:
+                return []
 
-        frames = []
-        end_time = time.monotonic() + timeout
+            frames = []
+            end_time = time.monotonic() + timeout
 
-        while True:
-            remaining = end_time - time.monotonic()
-            if remaining <= 0:
-                break
+            while True:
+                remaining = end_time - time.monotonic()
+                if remaining <= 0:
+                    break
 
-            self._sock.settimeout(min(0.2, remaining))
-            try:
-                chunk = self._sock.recv(4096)
-                if not chunk:
-                    self.last_error = "Remote device disconnected unexpectedly mid-session."
+                sock.settimeout(min(0.2, remaining))
+                try:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        self.last_error = "Remote device disconnected unexpectedly mid-session."
+                        self.disconnect()
+                        break
+                    self._buffer += chunk
+                except socket.timeout:
+                    if not self._buffer:
+                        continue
+                except (OSError, socket.error) as e:
+                    self.last_error = f"Receive error: {e}"
                     self.disconnect()
                     break
-                self._buffer += chunk
-            except socket.timeout:
-                if not self._buffer:
-                    continue
-            except (OSError, socket.error) as e:
-                self.last_error = f"Receive error: {e}"
-                self.disconnect()
-                break
 
-            parsed, self._buffer = parse_frames(self._buffer)
-            frames.extend(parsed)
+                parsed, self._buffer = parse_frames(self._buffer)
+                frames.extend(parsed)
 
-            if frames:
-                break
+                if frames:
+                    break
 
-        return frames
+            return frames
 
     def send_and_receive(
         self,
@@ -457,16 +466,17 @@ class BluetoothConnection:
         expect_opcode: Optional[int] = None,
     ) -> list[Frame]:
         """Send a command and wait for response frames."""
-        if not self.send_command(opcode, payload):
-            return []
-        frames = self.receive(timeout)
-        if expect_opcode is not None and frames:
-            if frames[0].opcode != expect_opcode:
-                raise ProtocolError(
-                    f"Unexpected response opcode: expected 0x{expect_opcode:04X}, "
-                    f"got 0x{frames[0].opcode:04X}"
-                )
-        return frames
+        with self._io_lock:
+            if not self.send_command(opcode, payload):
+                return []
+            frames = self.receive(timeout)
+            if expect_opcode is not None and frames:
+                if frames[0].opcode != expect_opcode:
+                    raise ProtocolError(
+                        f"Unexpected response opcode: expected 0x{expect_opcode:04X}, "
+                        f"got 0x{frames[0].opcode:04X}"
+                    )
+            return frames
 
 
 def is_jbl_device_name(name: str) -> bool:
@@ -512,8 +522,20 @@ def is_harman_jbl_info(info_stdout: str) -> tuple[bool, str]:
     return False, hw_name or alias
 
 
+def _win_no_window_flags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def find_windows_jbl_devices() -> list[dict]:
-    """Discover paired and connected JBL devices on Windows via PowerShell."""
+    """Discover paired and connected JBL devices on Windows (native SetupAPI first, PowerShell fallback)."""
+    try:
+        from .platform.windows_bt import find_windows_jbl_devices_native
+        native = find_windows_jbl_devices_native()
+        if native is not None:
+            return native
+    except Exception:
+        pass
+
     devices = []
     try:
         cmd = [
@@ -522,7 +544,15 @@ def find_windows_jbl_devices() -> list[dict]:
             "Where-Object { $_.FriendlyName -match 'JBL' -or $_.InstanceId -match 'VID&0001(0057|075A)' } | "
             "Select-Object FriendlyName, InstanceId, Status | ConvertTo-Json"
         ]
-        res = subprocess.run(cmd, capture_output=True, timeout=5, text=True)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=5,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=_win_no_window_flags(),
+        )
         if res.returncode == 0 and res.stdout.strip():
             raw = json.loads(res.stdout)
             items = raw if isinstance(raw, list) else [raw]
@@ -621,9 +651,29 @@ def check_bluetooth_adapter_powered():
     """Verify that the local Bluetooth controller exists and is powered on."""
     if sys.platform == "win32":
         try:
+            from .platform.windows_bt import check_bluetooth_adapter_powered_win32
+            powered = check_bluetooth_adapter_powered_win32()
+            if powered is False:
+                raise BluetoothAdapterError("Bluetooth adapter is powered off or missing.")
+            if powered is True:
+                return
+        except BluetoothAdapterError:
+            raise
+        except Exception:
+            pass
+
+        try:
             cmd = ["powershell.exe", "-NoProfile", "-Command",
                    "(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue).Count"]
-            res = subprocess.run(cmd, capture_output=True, timeout=4, text=True)
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=4,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_win_no_window_flags(),
+            )
             if res.returncode == 0:
                 count = int(res.stdout.strip() or "0")
                 if count == 0:
@@ -790,12 +840,27 @@ def check_device_connected(address: str) -> bool:
         return False
     if sys.platform == "win32":
         try:
+            from .platform.windows_bt import check_device_connected_win32
+            native_conn = check_device_connected_win32(address)
+            if native_conn is not None:
+                return native_conn
+        except Exception:
+            pass
+        try:
             clean_addr = address.replace(":", "").replace("-", "")
             cmd = ["powershell.exe", "-NoProfile", "-Command",
                    f"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
                    f"Where-Object {{ $_.InstanceId -like '*{clean_addr}*' }} | "
                    f"Select-Object -ExpandProperty Status"]
-            res = subprocess.run(cmd, capture_output=True, timeout=4, text=True)
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=4,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_win_no_window_flags(),
+            )
             if res.returncode == 0:
                 return "OK" in res.stdout
         except Exception:
@@ -833,6 +898,13 @@ def check_device_paired(address: str) -> bool:
         return False
     if sys.platform == "win32":
         try:
+            from .platform.windows_bt import check_device_paired_win32
+            native_paired = check_device_paired_win32(address)
+            if native_paired is not None:
+                return native_paired
+        except Exception:
+            pass
+        try:
             devs = find_windows_jbl_devices()
             norm = address.upper().replace("-", ":")
             if any(d.get("address", "").upper() == norm for d in devs if d.get("address")):
@@ -841,7 +913,15 @@ def check_device_paired(address: str) -> bool:
             cmd = ["powershell.exe", "-NoProfile", "-Command",
                    f"(Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
                    f"Where-Object {{ $_.InstanceId -like '*{clean_addr}*' }}).Count"]
-            res = subprocess.run(cmd, capture_output=True, timeout=4, text=True)
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=4,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_win_no_window_flags(),
+            )
             if res.returncode == 0:
                 return int(res.stdout.strip() or "0") > 0
         except Exception:
@@ -882,13 +962,28 @@ def get_system_battery_level(address: str) -> Optional[int]:
 
     if sys.platform == "win32":
         try:
+            from .platform.windows_bt import get_system_battery_level_win32
+            native_batt = get_system_battery_level_win32(address)
+            if native_batt is not None:
+                return native_batt
+        except Exception:
+            pass
+        try:
             clean_addr = address.replace(":", "").replace("-", "")
             cmd = [
                 "powershell.exe", "-NoProfile", "-Command",
                 f"$dev = Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object {{ $_.InstanceId -like '*{clean_addr}*' }} | Select-Object -First 1; "
                 "if ($dev) { (Get-PnpDeviceProperty -InstanceId $dev.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data }"
             ]
-            res = subprocess.run(cmd, capture_output=True, timeout=4, text=True)
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=4,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_win_no_window_flags(),
+            )
             if res.returncode == 0:
                 raw = res.stdout.strip()
                 if raw.isdigit():
