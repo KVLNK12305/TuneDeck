@@ -13,12 +13,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QMimeData, QPointF, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QDrag,
     QFont,
+    QGuiApplication,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -37,8 +38,23 @@ from PySide6.QtWidgets import (
 
 from ..caelestia_theme import SidebarPalette
 from ..icons import ICON_CATALOG, render_icon_pixmap, render_mini_eq_pixmap, resolve_icon_key
+from .motion_ui import NumberFlowLabel
 
 MIME_ACTION_REORDER = "application/x-tunedeck-action-id"
+
+
+def _animations_enabled() -> bool:
+    return QGuiApplication.platformName() != "offscreen"
+
+
+def _blend_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, float(t)))
+    return QColor(
+        int(round(c1.red() + (c2.red() - c1.red()) * t)),
+        int(round(c1.green() + (c2.green() - c1.green()) * t)),
+        int(round(c1.blue() + (c2.blue() - c1.blue()) * t)),
+        int(round(c1.alpha() + (c2.alpha() - c1.alpha()) * t)),
+    )
 
 
 class BatteryPillButton(QFrame):
@@ -62,7 +78,7 @@ class BatteryPillButton(QFrame):
         self._icon_lbl = QLabel()
         self._icon_lbl.setStyleSheet("background: transparent; border: none;")
         lay.addWidget(self._icon_lbl)
-        self._pct_lbl = QLabel("--%")
+        self._pct_lbl = NumberFlowLabel("--%")
         self._pct_lbl.setStyleSheet("font-size: 12px; font-weight: 700; background: transparent; border: none;")
         lay.addWidget(self._pct_lbl)
         self._refresh()
@@ -72,7 +88,10 @@ class BatteryPillButton(QFrame):
         self._connected = connected
         self._pal = pal
         status = f"{battery}%" if (connected and battery >= 0) else ("On" if connected else "Offline")
-        self._pct_lbl.setText(status)
+        if connected and battery >= 0:
+            self._pct_lbl.set_number(float(battery), fmt="{:.0f}%")
+        else:
+            self._pct_lbl.set_number(None, fallback=status)
         if device_name:
             self.setToolTip(f"{device_name} ({status}) — click for Battery Health")
         self._refresh()
@@ -127,16 +146,26 @@ class DeckTrackSlider(QFrame):
         self._min = min_val
         self._max = max(min_val + 1, max_val)
         self._value = max(self._min, min(self._max, value))
+        self._display_value = float(self._value)
         self._unit = unit
         self._muted = False
         self._dragging = False
         self._customize_mode = False
         self._pal = SidebarPalette()
 
+        self._knob_anim = QVariantAnimation(self)
+        self._knob_anim.setDuration(120)
+        self._knob_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._knob_anim.valueChanged.connect(self._on_knob_anim_step)
+
         self.setFixedHeight(36)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self._update_tooltip()
+
+    def _on_knob_anim_step(self, val) -> None:
+        self._display_value = float(val)
+        self.update()
 
     def _update_tooltip(self) -> None:
         base = self._label or "Level"
@@ -147,13 +176,22 @@ class DeckTrackSlider(QFrame):
         self._pal = pal
         self.update()
 
-    def set_value(self, val: int, emit: bool = False) -> None:
+    def set_value(self, val: int, emit: bool = False, animate: Optional[bool] = None) -> None:
         clamped = max(self._min, min(self._max, int(val)))
         if clamped == self._value:
             return
         self._value = clamped
         self._update_tooltip()
-        self.update()
+        should_anim = (not self._dragging and not emit) if animate is None else bool(animate)
+        if should_anim and _animations_enabled() and self.isVisible():
+            self._knob_anim.stop()
+            self._knob_anim.setStartValue(self._display_value)
+            self._knob_anim.setEndValue(float(clamped))
+            self._knob_anim.start()
+        else:
+            self._knob_anim.stop()
+            self._display_value = float(clamped)
+            self.update()
         if emit:
             self.value_changed.emit(self._value)
 
@@ -260,7 +298,7 @@ class DeckTrackSlider(QFrame):
         p.setBrush(QBrush(QColor(self._pal.surface_alt)))
         p.drawRoundedRect(track_rect, track_h / 2.0, track_h / 2.0)
 
-        ratio = (self._value - self._min) / float(self._max - self._min)
+        ratio = (self._display_value - self._min) / float(self._max - self._min)
         knob_cx = x0 + max(0.0, min(track_w, ratio * track_w))
         fill_w = max(track_h, knob_cx - x0)
 
@@ -334,12 +372,43 @@ class DeckPillTile(QFrame):
         self._customize_mode = False
         self._pal = pal or SidebarPalette()
         self._hovered = False
+        self._hover_t = 0.0
+        self._active_t = 1.0 if self._checked else 0.0
         self._drag_start_pos: Optional[QPointF] = None
+
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(120)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_step)
+
+        self._active_anim = QVariantAnimation(self)
+        self._active_anim.setDuration(160)
+        self._active_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._active_anim.valueChanged.connect(self._on_active_step)
 
         self.setFixedHeight(52)
         self.setMinimumWidth(152)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def _on_hover_step(self, val) -> None:
+        self._hover_t = float(val)
+        self.update()
+
+    def _on_active_step(self, val) -> None:
+        self._active_t = float(val)
+        self.update()
+
+    def _animate_active(self, target_active: bool) -> None:
+        end = 1.0 if target_active else 0.0
+        if _animations_enabled() and self.isVisible():
+            self._active_anim.stop()
+            self._active_anim.setStartValue(self._active_t)
+            self._active_anim.setEndValue(end)
+            self._active_anim.start()
+        else:
+            self._active_anim.stop()
+            self._active_t = end
 
     def set_meta(
         self,
@@ -358,6 +427,7 @@ class DeckPillTile(QFrame):
             self._icon = icon
         if checked is not None:
             self._checked = bool(checked)
+            self._animate_active(self._checked and not self._customize_mode)
         if pal is not None:
             self._pal = pal
         self.update()
@@ -365,16 +435,31 @@ class DeckPillTile(QFrame):
     def set_customize_mode(self, enabled: bool) -> None:
         self._customize_mode = enabled and self._customizable
         self.setCursor(Qt.CursorShape.OpenHandCursor if self._customize_mode else Qt.CursorShape.PointingHandCursor)
+        self._animate_active(self._checked and not self._customize_mode)
         self.update()
 
     def enterEvent(self, event):
         self._hovered = True
-        self.update()
+        if _animations_enabled() and self.isVisible():
+            self._hover_anim.stop()
+            self._hover_anim.setStartValue(self._hover_t)
+            self._hover_anim.setEndValue(1.0)
+            self._hover_anim.start()
+        else:
+            self._hover_t = 1.0
+            self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovered = False
-        self.update()
+        if _animations_enabled() and self.isVisible():
+            self._hover_anim.stop()
+            self._hover_anim.setStartValue(self._hover_t)
+            self._hover_anim.setEndValue(0.0)
+            self._hover_anim.start()
+        else:
+            self._hover_t = 0.0
+            self.update()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
@@ -409,6 +494,7 @@ class DeckPillTile(QFrame):
 
             if self._kind == "toggle":
                 self._checked = not self._checked
+                self._animate_active(self._checked)
                 self.update()
                 self.primary_clicked.emit(self.action_id, self._checked)
             else:
@@ -424,19 +510,23 @@ class DeckPillTile(QFrame):
         radius = h / 2.0 - 2.0  # Sleek capsule pill
 
         active = self._checked and not self._customize_mode
-        bg_hex = self._pal.accent if active else (self._pal.hover if self._hovered else self._pal.surface_alt)
-        fg_hex = self._pal.accent_text if active else self._pal.text_primary
-        sub_hex = self._pal.accent_text if active else self._pal.text_secondary
+        base_bg = _blend_color(QColor(self._pal.surface_alt), QColor(self._pal.hover), self._hover_t)
+        active_t = 0.0 if self._customize_mode else self._active_t
+        bg_col = _blend_color(base_bg, QColor(self._pal.accent), active_t)
+        fg_hex = self._pal.accent_text if active_t >= 0.5 else self._pal.text_primary
+        sub_hex = self._pal.accent_text if active_t >= 0.5 else self._pal.text_secondary
 
         if self._customize_mode:
             pen = QPen(QColor(self._pal.accent), 1.4, Qt.PenStyle.DashLine)
-        elif self._hovered and not active:
-            pen = QPen(QColor(self._pal.accent), 1.0)
+        elif self._hover_t > 0.05 and active_t < 0.5:
+            hover_border = QColor(self._pal.accent)
+            hover_border.setAlpha(int(round(255 * self._hover_t)))
+            pen = QPen(hover_border, 1.0)
         else:
             pen = Qt.PenStyle.NoPen
 
         p.setPen(pen)
-        p.setBrush(QBrush(QColor(bg_hex)))
+        p.setBrush(QBrush(bg_col))
         p.drawRoundedRect(rect, radius, radius)
 
         # Left icon

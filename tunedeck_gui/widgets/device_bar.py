@@ -40,6 +40,7 @@ class DeviceBarWidget(QWidget):
     power_off_requested = Signal()
     theme_sync_toggled = Signal(bool)
     deck_requested = Signal()
+    command_palette_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -113,6 +114,14 @@ class DeviceBarWidget(QWidget):
 
         layout.addStretch()
 
+        # cmdk Command Palette trigger (Ctrl+K)
+        self.cmd_btn = QPushButton("Ctrl+K")
+        self.cmd_btn.setObjectName("subtlePill")
+        self.cmd_btn.setToolTip("Open Command Palette (Ctrl+K)")
+        self.cmd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cmd_btn.clicked.connect(self.command_palette_requested.emit)
+        layout.addWidget(self.cmd_btn)
+
         # Quick Deck trigger button
         self.deck_btn = QPushButton("Quick Deck")
         self.deck_btn.setObjectName("subtlePill")
@@ -149,11 +158,12 @@ class DeviceBarWidget(QWidget):
     def apply_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
         self.setStyleSheet(
-            f"DeviceBarWidget {{ background-color: {pal.surface}; border: none; }}"
+            f"DeviceBarWidget {{ background-color: {pal.surface}; border-bottom: 1px solid {pal.border}; }}"
         )
         self.brand_lbl.setStyleSheet(
             f"font-size: 15px; font-weight: 900; color: {pal.accent}; letter-spacing: 1.5px;"
         )
+        self.cmd_btn.setIcon(QIcon(render_icon_pixmap("sliders", size=13, color_hex=pal.text_secondary)))
         self.deck_btn.setIcon(QIcon(render_icon_pixmap("sparkles", size=14, color_hex=pal.text_secondary)))
         col_th = pal.accent_text if self.theme_btn.isChecked() else pal.text_secondary
         self.theme_btn.setIcon(QIcon(render_icon_pixmap("lua", size=14, color_hex=col_th)))

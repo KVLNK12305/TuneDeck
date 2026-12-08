@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from jblpc.health import DeviceHealthReport
 from ..caelestia_theme import SidebarPalette
+from .motion_ui import NumberFlowLabel, SpotlightCardFrame
 from ..theme import (
     COLOR_ACCENT_GREEN,
     COLOR_ACCENT_RED,
@@ -144,11 +145,11 @@ class BatteryHistoryChart(QWidget):
         p.end()
 
 
-class MetricCard(QFrame):
-    """Stat card for displaying health telemetry."""
+class MetricCard(SpotlightCardFrame):
+    """Stat card with subtle cursor spotlight & NumberFlow numeric transitions."""
 
     def __init__(self, title: str, parent=None):
-        super().__init__(parent)
+        super().__init__(radius=14, parent=parent)
         self.setObjectName("metricCard")
         self._pal = SidebarPalette()
         layout = QVBoxLayout(self)
@@ -158,7 +159,7 @@ class MetricCard(QFrame):
         self.title_lbl = QLabel(title.upper())
         layout.addWidget(self.title_lbl)
 
-        self.val_lbl = QLabel("──")
+        self.val_lbl = NumberFlowLabel("──")
         layout.addWidget(self.val_lbl)
 
         self.sub_lbl = QLabel("Calculating...")
@@ -168,9 +169,7 @@ class MetricCard(QFrame):
 
     def apply_palette(self, pal: SidebarPalette) -> None:
         self._pal = pal
-        self.setStyleSheet(
-            f"QFrame#metricCard {{ background-color: {pal.surface_alt}; border: none; border-radius: 14px; }}"
-        )
+        self.apply_spotlight_palette(pal)
         self.title_lbl.setStyleSheet(
             f"font-size: 10px; font-weight: 700; color: {pal.text_muted}; letter-spacing: 0.6px; background: transparent;"
         )
@@ -178,9 +177,19 @@ class MetricCard(QFrame):
         self.val_lbl.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {col}; background: transparent;")
         self.sub_lbl.setStyleSheet(f"font-size: 10px; color: {pal.text_secondary}; background: transparent;")
 
-    def set_value(self, val: str, sub: str = "", color: Optional[str] = None):
+    def set_value(
+        self,
+        val: str,
+        sub: str = "",
+        color: Optional[str] = None,
+        numeric: Optional[float] = None,
+        fmt: str = "{:.1f}",
+    ):
         self._last_color = color
-        self.val_lbl.setText(val)
+        if numeric is not None:
+            self.val_lbl.set_number(numeric, fmt=fmt)
+        else:
+            self.val_lbl.set_number(None, fallback=val)
         col = color or self._pal.text_primary
         self.val_lbl.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {col}; background: transparent;")
         if sub:
@@ -297,23 +306,28 @@ class HealthPanelWidget(QWidget):
             return
 
         comp = report.components.get("single") or report.components.get("left") or next(iter(report.components.values()))
-        self.card_efc.set_value(f"{comp.estimated_cycles:.1f}", "Full charge cycles")
+        self.card_efc.set_value(f"{comp.estimated_cycles:.1f}", "Full charge cycles", numeric=comp.estimated_cycles, fmt="{:.1f}")
 
         if comp.discharge_rate_pct_per_hr is not None:
             rate = comp.discharge_rate_pct_per_hr
             col = COLOR_ACCENT_GREEN if rate < 12 else (COLOR_ACCENT_YELLOW if rate < 20 else COLOR_ACCENT_RED)
-            self.card_discharge.set_value(f"{rate:.1f} %/hr", "Active playback rate", color=col)
+            self.card_discharge.set_value(f"{rate:.1f} %/hr", "Active playback rate", color=col, numeric=rate, fmt="{:.1f} %/hr")
         else:
             self.card_discharge.set_value("Calculating...", "Need more playback data")
 
         if comp.retention_trend_pct is not None:
             ret = comp.retention_trend_pct
             col = COLOR_ACCENT_GREEN if ret > 90 else (COLOR_ACCENT_YELLOW if ret > 75 else COLOR_ACCENT_RED)
-            self.card_retention.set_value(f"{ret:.1f}%", "Vs baseline retention", color=col)
+            self.card_retention.set_value(f"{ret:.1f}%", "Vs baseline retention", color=col, numeric=ret, fmt="{:.1f}%")
         else:
             self.card_retention.set_value("Baseline", "Collecting baseline data")
 
-        self.card_samples.set_value(f"{comp.readings_count} pts", f"{comp.data_span_days:.1f} days monitored")
+        self.card_samples.set_value(
+            f"{comp.readings_count} pts",
+            f"{comp.data_span_days:.1f} days monitored",
+            numeric=float(comp.readings_count),
+            fmt="{:.0f} pts",
+        )
 
         conf = comp.confidence.upper()
         if conf == "HIGH":
