@@ -42,11 +42,11 @@ A terminal, desktop studio, tray deck, and CLI controller for JBL headphones tha
 
 </details>
 
-## What's New in v0.4.0
+## Highlights
 
-- **Audio Studio (`tunedeck-gui`)**: Redesigned full desktop window featuring a direct-manipulation 10-band EQ spline canvas (drag curve nodes, scroll for `±1 dB`, double-click to zero), live digital headroom trim badge, OS Output Volume slider, glowing battery ring, and a live **Battery Health & Telemetry Chart**.
-- **Quick Control Deck (`tunedeck-sidebar`)**: Integrated borderless tray deck across **Linux (Wayland/X11)** and **Windows 10/11** with split expandable tiles (`Noise Mode →`, `EQ Curve →`), circular icon sliders (`wpctl` / `pactl` / `amixer` / Windows CoreAudio), inline Icon/Order Customizer, and persistent daemon handoff to/from the Studio app.
-- **Universal Setup & Theme Sync**: Auto-syncs with Caelestia, `pywal`, Windows Accent, or desktop palette — with one-command persistent setup for Linux DEs ([install-launcher.sh](scripts/install-launcher.sh)), Hyprland ([setup-hyprland.sh](scripts/setup-hyprland.sh)), and Windows ([install-windows.ps1](scripts/install-windows.ps1)), plus built-in defaults even without Lua installed.
+- **Audio Studio (`tunedeck-gui`)**: Desktop studio with a direct-manipulation 10-band EQ spline canvas (drag curve nodes, scroll for `±1 dB`, double-click to zero), live digital headroom trim badge, OS Output Volume slider, animated battery dial, `Ctrl+K` Command Palette, stackable toast notifications, and **Battery Health & Telemetry Chart**. Can be opened directly or in-process from the Quick Control Deck sharing the same live Bluetooth connection.
+- **Quick Control Deck (`tunedeck-sidebar`)**: Borderless animated tray deck across **Linux (Wayland/X11)** and **Windows 10/11** with split expandable drawers (`Noise Mode →`, `EQ Curve →`), circular icon sliders (`wpctl` / `pactl` / `amixer` / Windows CoreAudio COM), inline Icon/Order Customizer, and sandboxed Lua scripting (`init.lua`).
+- **OS-Agnostic Backends**: Native Win32 SetupAPI + CoreAudio COM on Windows (zero `powershell.exe` popups), BlueZ D-Bus / `bluetoothctl` + PipeWire/PulseAudio on Linux, and `uv` / `pip` / `python3` compatibility everywhere.
 
 ## Status
 
@@ -55,7 +55,7 @@ Tested on real hardware: Linux (maintainer) and Windows 11 (community tester). E
 | Feature | Status |
 |---|---|
 | Noise control (ANC / Ambient / TalkThru / Off) | Works on real hardware. Mode changes made on the headset are picked up. |
-| Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower). RACE battery query is an unverified fallback. |
+| Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). RACE battery query is an unverified fallback. |
 | Equalizer | Experimental. Opcode and payload unverified, no ACK read. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | TWS left/right/case battery | Not decoded. Simulator only. |
@@ -65,25 +65,42 @@ Tested on real hardware: Linux (maintainer) and Windows 11 (community tester). E
 | OS | Hardware control |
 |---|---|
 | Linux | Yes (BlueZ, RFCOMM channel 21) |
-| Windows | Community tested |
-| macOS | Currently untested |
+| Windows | Yes (native SetupAPI + CoreAudio COM + Win32 global hotkeys) |
+| macOS | Currently untested (simulator supported) |
 
 ## Install
 
-Requires Python 3.10+. On Linux you need BlueZ running and your user in the `bluetooth` group. The GUI on X11 also needs `libxcb-cursor0`.
+Requires Python 3.10+. On Linux you need BlueZ running and your user in the `bluetooth` group (and `libxcb-cursor0` on X11).
+
+### Using `uv` (recommended, Windows / Linux / macOS)
 
 ```bash
 git clone https://github.com/KVLNK12305/TuneDeck.git
 cd TuneDeck
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[gui]"
+uv sync --extra gui
 ```
 
-One-command persistent tray deck & app launcher setup:
+### Using `pip` / `python3`
 
+```bash
+git clone https://github.com/KVLNK12305/TuneDeck.git
+cd TuneDeck
+python3 -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows:     .venv\Scripts\Activate.ps1
+python -m pip install -e ".[gui]"
+```
+
+### One-Command Desktop, Shortcuts & Tray Autostart Setup
+
+- **Windows 10/11:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1
+  ```
+  This syncs `.venv` (via `uv` or `pip`), generates `assets\logo.ico`, installs global CLI shims (`tunedeck`, `tunedeck-gui`, `tunedeck-sidebar`) into `%USERPROFILE%\.local\bin` and your User `PATH`, adds Start Menu + Desktop shortcuts, enables Login Startup for the tray daemon, and binds **`Ctrl+Alt+J`** globally.
+  Optional flags: `-NoStartup`, `-NoDesktop`, `-NoPath`, `-Uninstall`.
 - **Linux (GNOME, KDE, XFCE, Sway, Cosmic, SteamOS):** `./scripts/install-launcher.sh`
 - **Arch + Hyprland + Caelestia:** `./scripts/setup-hyprland.sh` ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md))
-- **Windows 10/11:** `powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1`
 
 Pair your headphones in your system Bluetooth settings first.
 
@@ -91,12 +108,54 @@ Pair your headphones in your system Bluetooth settings first.
 
 ```bash
 tunedeck              # terminal UI
-tunedeck-gui          # desktop UI (Qt6 / PySide6)
-tunedeck-sidebar      # tray icon & Lua quick-control popover (--daemon / --toggle)
+tunedeck-gui          # desktop Audio Studio (Qt6 / PySide6)
+tunedeck-sidebar      # tray icon & Lua quick-control deck (--daemon / --toggle)
 tunedeck cli status   # scriptable CLI
 ```
 
 Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware.
+
+### Shortcuts & Keyboard Mappings
+
+#### Global Shortcuts
+- **Windows:** **`Ctrl+Alt+J`** toggles the Quick Control Deck from any window (requires `tunedeck-sidebar --daemon`, started automatically by `install-windows.ps1`).
+- **Hyprland / Caelestia:** **`SUPER + J`** (configured by `scripts/setup-hyprland.sh`).
+
+Customize global Windows hotkeys and extra mappings in `%APPDATA%\tunedeck\init.lua`:
+
+```lua
+sidebar = {
+    anchor = "bottom-right",
+    hotkey = "Ctrl+Alt+J",       -- Global toggle shortcut (set "" to disable)
+    hotkeys = {
+        ["Ctrl+Alt+N"] = "cycle_noise",
+        ["Ctrl+Alt+E"] = "cycle_eq",
+        ["Ctrl+Alt+M"] = "toggle_mute",
+        ["Ctrl+Alt+F"] = "action:focus_anc",
+    },
+}
+```
+
+Supported hotkey targets: `toggle`, `show`, `hide`, `cycle_noise`, `cycle_eq`, `toggle_mute`, `anc`, `ambient`, `talkthru`, `noise_off`, `studio` / `eq`, `health`, `reload`, and `action:<action_id>`.
+
+#### Quick Control Deck Keys (when focused)
+| Key | Action |
+|---|---|
+| `1` / `2` / `3` / `4` | Set Noise Mode: ANC / Ambient / TalkThru / Off |
+| `N` | Cycle Noise Mode |
+| `E` | Cycle EQ Curve |
+| `M` | Toggle system audio mute |
+| `+` / `-` or `↑` / `↓` | Adjust system volume (`±5%`) |
+| `Ctrl+K` | Open Command Palette |
+| `Ctrl+E` | Open Full 10-Band Audio Studio |
+| `Ctrl+R` / `F5` | Reload `init.lua` & theme palette |
+| `Esc` | Back from sub-drawer or hide deck |
+
+#### Audio Studio Keys
+| Key | Action |
+|---|---|
+| `Ctrl+K` | Open Command Palette (search presets, noise modes, models, tabs) |
+| `Ctrl+S` | Save EQ curve to `config.json` |
 
 ### CLI commands
 
@@ -128,7 +187,7 @@ If you own a JBL headset and try this, please open an issue with your model and 
 
 ## Configuration
 
-Config lives in `~/.config/tunedeck/config.json` (Linux), `~/Library/Application Support/tunedeck/` (macOS), or `%APPDATA%\tunedeck\` (Windows). Sidebar scripting and shortcuts live in `~/.config/tunedeck/init.lua`.
+Config lives in `~/.config/tunedeck/config.json` (Linux), `~/Library/Application Support/tunedeck/` (macOS), or `%APPDATA%\tunedeck\` (Windows). Sidebar scripting, hotkeys, and custom actions live in `~/.config/tunedeck/init.lua` (`%APPDATA%\tunedeck\init.lua` on Windows).
 
 - `JBL_BD="AA:BB:CC:DD:EE:FF"` selects a specific device.
 - `TUNEDECK_EXPERIMENTAL=1` enables unverified commands (EQ, power-off).
@@ -136,7 +195,13 @@ Config lives in `~/.config/tunedeck/config.json` (Linux), `~/Library/Application
 ## Tests
 
 ```bash
-pytest -q -m "not hardware"
+# Using uv
+uv sync --extra gui --extra test
+uv run pytest -q -m "not hardware"
+
+# Or via cross-platform runner scripts (auto-detects uv or pip/python3)
+./run_tests.sh        # Linux / macOS
+.\run_tests.ps1       # Windows PowerShell
 ```
 
 ## License
