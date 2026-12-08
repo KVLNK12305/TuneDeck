@@ -10,7 +10,7 @@
 #   scripts/install-launcher.sh --uninstall  # remove launchers, autostart & systemd unit
 #
 # Requires the project to be installed in .venv first:
-#   python3 -m venv .venv && .venv/bin/pip install -e ".[gui]"
+#   uv sync --extra gui   (or: python3 -m venv .venv && .venv/bin/python3 -m pip install -e ".[gui]")
 
 set -euo pipefail
 

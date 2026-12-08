@@ -24,13 +24,18 @@ fi
 
 echo "=== TuneDeck Hyprland + Caelestia Setup ==="
 
-# 1. Verify virtualenv & package install
+# 1. Verify virtualenv & package install (supports uv, pip, python3)
 if [[ ! -x "${VENV_BIN}/tunedeck-sidebar" ]]; then
-    echo "Installing TuneDeck editable package into .venv..."
-    if [[ ! -d "${REPO_DIR}/.venv" ]]; then
-        python3 -m venv "${REPO_DIR}/.venv"
+    if command -v uv >/dev/null 2>&1; then
+        echo "Syncing TuneDeck [gui] environment via uv..."
+        (cd "${REPO_DIR}" && (uv sync --extra gui || uv sync --offline --extra gui))
+    else
+        echo "Installing TuneDeck editable package into .venv..."
+        if [[ ! -d "${REPO_DIR}/.venv" ]]; then
+            python3 -m venv "${REPO_DIR}/.venv"
+        fi
+        "${VENV_BIN}/python3" -m pip install -e "${REPO_DIR}[gui]"
     fi
-    "${VENV_BIN}/pip" install -e "${REPO_DIR}[gui]"
 fi
 
 # 2. Symlink CLI, GUI, and Sidebar into ~/.local/bin
