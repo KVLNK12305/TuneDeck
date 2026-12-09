@@ -31,7 +31,21 @@ const navLinks = [
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <link rel="icon" type="image/png" href="/assets/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
     <title>{title}</title>
+    <script is:inline>
+      try {
+        var saved = localStorage.getItem('tunedeck_theme');
+        if (saved && saved !== 'onyx') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body class="min-h-screen flex flex-col antialiased">
     <header class="sticky top-3 z-40 px-4 sm:px-6 pointer-events-none">
@@ -57,14 +71,14 @@ const navLinks = [
               class="h-7 w-7 rounded-lg ring-1 ring-white/15 group-hover:scale-105 transition-transform"
             />
           </div>
-          <span>Tune<span class="text-[var(--td-accent)]">Deck</span></span>
+          <span>Tune<span class="text-[var(--td-brand)]">Deck</span></span>
           <span
             aria-hidden="true"
-            class="hidden sm:inline-flex items-end gap-[2px] h-3.5 ml-0.5 px-1.5 py-0.5 rounded-full bg-[var(--td-accent-soft)] border border-[var(--td-accent)]/25"
+            class="hidden sm:inline-flex items-end gap-[2px] h-3.5 ml-0.5 px-1.5 py-0.5 rounded-full bg-[var(--td-brand-soft)] border border-[var(--td-brand)]/25"
           >
-            <i class="td-eq-bar w-[2px] h-2.5 rounded-full bg-[var(--td-accent)]" style="animation-delay: 0s;" />
+            <i class="td-eq-bar w-[2px] h-2.5 rounded-full bg-[var(--td-brand)]" style="animation-delay: 0s;" />
             <i class="td-eq-bar w-[2px] h-3 rounded-full bg-[var(--td-secondary)]" style="animation-delay: 0.2s;" />
-            <i class="td-eq-bar w-[2px] h-2 rounded-full bg-[var(--td-accent)]" style="animation-delay: 0.45s;" />
+            <i class="td-eq-bar w-[2px] h-2 rounded-full bg-[var(--td-brand)]" style="animation-delay: 0.45s;" />
             <i class="td-eq-bar w-[2px] h-2.5 rounded-full bg-[var(--td-secondary)]" style="animation-delay: 0.15s;" />
           </span>
         </a>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Toaster, toast } from 'sonner';
 import {
@@ -13,6 +13,12 @@ import {
   Waves,
   Zap,
 } from 'lucide-react';
+import {
+  TUNEDECK_THEMES,
+  applyTuneDeckTheme,
+  getActiveTheme,
+  type TuneDeckThemeId,
+} from '../lib/themes';
 
 type NoiseMode = 'ANC' | 'Ambient' | 'TalkThru' | 'Off';
 
@@ -86,7 +92,17 @@ export function InteractiveDeckStudio() {
   const [focusMode, setFocusMode] = useState(false);
   const [activePreset, setActivePreset] = useState('Harman Warm');
   const [bands, setBands] = useState<number[]>(PRESETS['Harman Warm']);
-  const [theme, setTheme] = useState<'onyx' | 'caelestia'>('onyx');
+  const [theme, setTheme] = useState<TuneDeckThemeId>('onyx');
+
+  useEffect(() => {
+    setTheme(getActiveTheme());
+    const onThemeEvt = (e: Event) => {
+      const detail = (e as CustomEvent<TuneDeckThemeId>).detail;
+      if (detail) setTheme(detail);
+    };
+    window.addEventListener('td-theme-change', onThemeEvt);
+    return () => window.removeEventListener('td-theme-change', onThemeEvt);
+  }, []);
 
   const model = MODELS[modelIdx];
   const visibleBands = bands.slice(0, model.freqs.length);
@@ -95,14 +111,12 @@ export function InteractiveDeckStudio() {
     return peak > 0 ? -peak : 0;
   }, [visibleBands]);
 
-  const toggleTheme = (next: 'onyx' | 'caelestia') => {
-    setTheme(next);
-    if (next === 'caelestia') {
-      document.documentElement.setAttribute('data-theme', 'caelestia');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
-    }
-    toast.success(next === 'caelestia' ? 'Synced Caelestia Palette' : 'Switched to JBL Onyx');
+  const toggleTheme = (next: TuneDeckThemeId) => {
+    const meta = applyTuneDeckTheme(next);
+    setTheme(meta.id);
+    toast.success(`Theme -> ${meta.label}`, {
+      description: 'Synced across Web Studio & Qt Deck language',
+    });
   };
 
   const applyPreset = (name: string) => {
@@ -153,7 +167,7 @@ export function InteractiveDeckStudio() {
       : '';
 
   return (
-    <div className="relative rounded-3xl border border-[var(--td-border)] bg-[var(--td-surface)] p-4 sm:p-5 shadow-2xl">
+    <div className="td-surface-card relative rounded-3xl p-4 sm:p-6">
       <Toaster theme="dark" position="bottom-right" richColors />
 
       {/* Header Bar */}
@@ -184,30 +198,26 @@ export function InteractiveDeckStudio() {
           </div>
         </div>
 
-        {/* Theme Switcher */}
-        <div className="flex items-center gap-1 rounded-full bg-[var(--td-surface-alt)] p-0.5 border border-[var(--td-border)]">
-          <button
-            type="button"
-            onClick={() => toggleTheme('onyx')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
-              theme === 'onyx'
-                ? 'bg-[var(--td-accent)] text-[var(--td-accent-text)]'
-                : 'text-[var(--td-text-muted)] hover:text-[var(--td-text)]'
-            }`}
-          >
-            JBL Onyx
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleTheme('caelestia')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
-              theme === 'caelestia'
-                ? 'bg-[var(--td-accent)] text-[var(--td-accent-text)]'
-                : 'text-[var(--td-text-muted)] hover:text-[var(--td-text)]'
-            }`}
-          >
-            Caelestia
-          </button>
+        {/* Unified 5-Theme Switcher */}
+        <div className="flex flex-wrap items-center gap-1 rounded-full bg-[var(--td-surface-alt)] p-0.5 border border-[var(--td-border)]">
+          {TUNEDECK_THEMES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => toggleTheme(t.id)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold active:scale-95 transition-all cursor-pointer ${
+                theme === t.id
+                  ? 'bg-[var(--td-accent)] text-[var(--td-accent-text)] shadow-sm'
+                  : 'text-[var(--td-text-muted)] hover:text-[var(--td-text)]'
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-full ring-1 ring-black/30"
+                style={{ backgroundColor: theme === t.id ? t.secondary : t.accent }}
+              />
+              <span>{t.short}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -372,8 +382,8 @@ export function InteractiveDeckStudio() {
           >
             <defs>
               <linearGradient id="tdEqGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--td-accent)" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="var(--td-accent)" stopOpacity="0.0" />
+                <stop offset="0%" stopColor="var(--td-secondary)" stopOpacity="0.38" />
+                <stop offset="100%" stopColor="var(--td-secondary)" stopOpacity="0.0" />
               </linearGradient>
             </defs>
             <line
@@ -389,7 +399,7 @@ export function InteractiveDeckStudio() {
               <path
                 d={linePath}
                 fill="none"
-                stroke="var(--td-accent)"
+                stroke="var(--td-secondary)"
                 strokeWidth="2.8"
                 strokeLinecap="round"
               />
@@ -400,9 +410,9 @@ export function InteractiveDeckStudio() {
                   cx={pt.x}
                   cy={pt.y}
                   r="4.5"
-                  fill="#fff"
+                  fill="var(--td-bg)"
                   stroke="var(--td-accent)"
-                  strokeWidth="2.2"
+                  strokeWidth="2.4"
                 />
                 <text
                   x={pt.x}

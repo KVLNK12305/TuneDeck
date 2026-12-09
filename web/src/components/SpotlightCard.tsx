@@ -22,7 +22,7 @@ export function SpotlightCard({ children, className = '' }: SpotlightCardProps) 
       onMouseMove={handleMove}
       onMouseEnter={() => setOpacity(1)}
       onMouseLeave={() => setOpacity(0)}
-      className={`relative overflow-hidden rounded-2xl border border-[var(--td-border)] bg-[var(--td-surface)] transition-colors duration-200 ${className}`}
+      className={`td-surface-card relative overflow-hidden rounded-2xl hover:border-[var(--td-secondary)]/40 ${className}`}
     >
       <div
         className="pointer-events-none absolute -inset-px transition-opacity duration-300"
