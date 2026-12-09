@@ -1,5 +1,6 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
+import DocsIllustration from '../../components/DocsIllustration.astro';
 
 const winHotkeysLua = `sidebar = {
   -- Primary global toggle shortcut
@@ -30,6 +31,8 @@ bind("SUPER", "J", "exec", "tunedeck-sidebar --toggle")`;
     cycle noise modes or EQ presets without touching your mouse, or drive the full Audio Studio and
     Textual TUI entirely from the keyboard.
   </p>
+
+  <DocsIllustration variant="shortcuts" />
 
   <h2>Global Shortcuts (Windows &amp; Hyprland)</h2>
   <table>

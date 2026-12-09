@@ -1,5 +1,6 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
+import DocsIllustration from '../../components/DocsIllustration.astro';
 
 const starterLua = `-- ~/.config/tunedeck/init.lua (Linux/macOS)
 -- %APPDATA%\\tunedeck\\init.lua (Windows)
@@ -23,7 +24,7 @@ sidebar = {
 }
 
 theme = {
-  mode = "jbl", -- "jbl" | "caelestia" | "auto"
+  preset = "onyx", -- "onyx" | "caelestia" | "catppuccin" | "nord" | "amber"
 }
 
 presets = {
@@ -85,6 +86,8 @@ hooks = {
     <code>%APPDATA%\tunedeck\init.lua</code> on Windows. Changes can be hot-reloaded at any time
     with <code>Ctrl+R</code> or <code>F5</code> in the Quick Deck.
   </p>
+
+  <DocsIllustration variant="lua" />
 
   <h2>Configuration Tables</h2>
   <ul>

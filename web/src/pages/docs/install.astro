@@ -1,5 +1,6 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
+import DocsIllustration from '../../components/DocsIllustration.astro';
 import { InstallTabs } from '../../components/InstallTabs';
 
 const winInstallCmds = `# Standard installation (Desktop + Start Menu icons, PATH shims, Startup, Ctrl+Alt+J)
@@ -41,6 +42,8 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
   </p>
 
   <InstallTabs client:load />
+
+  <DocsIllustration variant="install" />
 
   <h2>Windows Setup (<code>scripts\install-windows.ps1</code>)</h2>
   <p>

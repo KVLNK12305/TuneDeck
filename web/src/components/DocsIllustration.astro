@@ -1,0 +1,171 @@
+---
+interface Props {
+  variant: 'architecture' | 'install' | 'shortcuts' | 'lua' | 'safety';
+}
+
+const { variant } = Astro.props;
+---
+
+<figure class="my-6 rounded-2xl border border-[var(--td-border)] bg-[var(--td-bg)]/90 p-4 sm:p-5 overflow-hidden">
+  {variant === 'architecture' && (
+    <svg viewBox="0 0 760 230" class="w-full h-auto" role="img" aria-label="TuneDeck 4-interface architecture and serialized RFCOMM bridge diagram">
+      <rect x="8" y="8" width="744" height="214" rx="16" fill="var(--td-surface)" stroke="var(--td-border)" />
+      <!-- 4 Interfaces column -->
+      {[
+        { y: 26, title: 'Quick SideDeck', sub: 'tunedeck-sidebar', col: 'var(--td-brand)' },
+        { y: 74, title: 'Audio Studio', sub: 'tunedeck-gui', col: 'var(--td-secondary)' },
+        { y: 122, title: 'Terminal UI', sub: 'tunedeck (Textual)', col: 'var(--td-secondary)' },
+        { y: 170, title: 'Scriptable CLI', sub: 'tunedeck cli', col: 'var(--td-text-muted)' },
+      ].map((item) => (
+        <g>
+          <rect x="28" y={item.y} width="175" height="36" rx="10" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+          <circle cx="44" cy={item.y + 18} r="4.5" fill={item.col} />
+          <text x="56" y={item.y + 16} fill="var(--td-text)" font-size="11.5" font-weight="700">{item.title}</text>
+          <text x="56" y={item.y + 29} fill="var(--td-text-muted)" font-size="9.5" font-family="monospace">{item.sub}</text>
+          <path d={`M 203 ${item.y + 18} C 245 ${item.y + 18}, 250 115, 290 115`} fill="none" stroke="var(--td-border)" stroke-width="1.8" stroke-dasharray="4 3" />
+        </g>
+      ))}
+      <!-- Serialized FIFO Bridge -->
+      <rect x="290" y="62" width="185" height="106" rx="14" fill="var(--td-surface-alt)" stroke="var(--td-accent)" stroke-width="1.6" />
+      <text x="382" y="88" text-anchor="middle" fill="var(--td-accent)" font-size="10" font-weight="700" font-family="monospace">SERIALIZED BRIDGE</text>
+      <text x="382" y="109" text-anchor="middle" fill="var(--td-text)" font-size="12.5" font-weight="700">Single FIFO Mutex</text>
+      <rect x="312" y="122" width="140" height="30" rx="8" fill="var(--td-bg)" stroke="var(--td-border)" />
+      <text x="382" y="141" text-anchor="middle" fill="var(--td-secondary)" font-size="10" font-family="monospace">250ms rate guard</text>
+
+      <!-- Bridge to Backends -->
+      <line x1="475" y1="115" x2="532" y2="75" stroke="var(--td-brand)" stroke-width="2" />
+      <line x1="475" y1="115" x2="532" y2="155" stroke="var(--td-secondary)" stroke-width="2" />
+
+      <rect x="532" y="42" width="198" height="62" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+      <text x="550" y="66" fill="var(--td-brand)" font-size="11" font-weight="700">Bluetooth RFCOMM (Ch 21)</text>
+      <text x="550" y="84" fill="var(--td-text-muted)" font-size="10" font-family="monospace">Airoha RACE · 30 Profiles</text>
+
+      <rect x="532" y="124" width="198" height="62" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+      <text x="550" y="148" fill="var(--td-secondary)" font-size="11" font-weight="700">Native OS Backends</text>
+      <text x="550" y="166" fill="var(--td-text-muted)" font-size="9.5" font-family="monospace">BlueZ/PipeWire · Win32/CoreAudio</text>
+    </svg>
+  )}
+
+  {variant === 'install' && (
+    <svg viewBox="0 0 760 205" class="w-full h-auto" role="img" aria-label="Single-package install and tunedeck setup flow diagram">
+      <rect x="8" y="8" width="744" height="189" rx="16" fill="var(--td-surface)" stroke="var(--td-border)" />
+      <rect x="26" y="64" width="165" height="76" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-brand)" stroke-width="1.5" />
+      <text x="108" y="90" text-anchor="middle" fill="var(--td-brand)" font-size="10" font-family="monospace" font-weight="700">STEP 1 · INSTALL ONCE</text>
+      <text x="108" y="110" text-anchor="middle" fill="var(--td-text)" font-size="12" font-weight="700">uv tool install</text>
+      <text x="108" y="126" text-anchor="middle" fill="var(--td-text-muted)" font-size="9.5">Zero .venv activation</text>
+
+      <line x1="191" y1="102" x2="232" y2="102" stroke="var(--td-border)" stroke-width="2" />
+
+      <rect x="232" y="34" width="225" height="136" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-secondary)" stroke-width="1.5" />
+      <text x="344" y="56" text-anchor="middle" fill="var(--td-secondary)" font-size="10" font-family="monospace" font-weight="700">ON GLOBAL PATH</text>
+      {[
+        { y: 68, cmd: 'tunedeck', desc: 'TUI & CLI' },
+        { y: 92, cmd: 'tunedeck-gui', desc: 'Qt6 Audio Studio' },
+        { y: 116, cmd: 'tunedeck-sidebar', desc: 'Quick Tray Deck' },
+        { y: 140, cmd: 'tunedeck setup', desc: 'Shortcuts & Daemon' },
+      ].map((b) => (
+        <g>
+          <rect x="248" y={b.y} width="193" height="20" rx="5" fill="var(--td-bg)" />
+          <text x="256" y={b.y + 13.5} fill="var(--td-text)" font-size="9.5" font-family="monospace" font-weight="700">{b.cmd}</text>
+          <text x="433" y={b.y + 13.5} text-anchor="end" fill="var(--td-text-muted)" font-size="9">{b.desc}</text>
+        </g>
+      ))}
+
+      <line x1="457" y1="102" x2="500" y2="66" stroke="var(--td-brand)" stroke-width="1.8" />
+      <line x1="457" y1="102" x2="500" y2="138" stroke="var(--td-secondary)" stroke-width="1.8" />
+
+      <rect x="500" y="32" width="232" height="62" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+      <text x="516" y="54" fill="var(--td-brand)" font-size="11" font-weight="700">Windows 10 / 11</text>
+      <text x="516" y="72" fill="var(--td-text-muted)" font-size="9.5" font-family="monospace">.ico + Startup + Ctrl+Alt+J</text>
+
+      <rect x="500" y="110" width="232" height="62" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+      <text x="516" y="132" fill="var(--td-secondary)" font-size="11" font-weight="700">Linux (Any Distro) &amp; macOS</text>
+      <text x="516" y="150" fill="var(--td-text-muted)" font-size="9.5" font-family="monospace">.desktop + autostart + systemd</text>
+    </svg>
+  )}
+
+  {variant === 'shortcuts' && (
+    <svg viewBox="0 0 760 200" class="w-full h-auto" role="img" aria-label="Global hotkeys and Quick Deck control mapping illustration">
+      <rect x="8" y="8" width="744" height="184" rx="16" fill="var(--td-surface)" stroke="var(--td-border)" />
+      <!-- Left: Keycap combo -->
+      <rect x="28" y="30" width="280" height="140" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-border)" />
+      <text x="48" y="54" fill="var(--td-brand)" font-size="10" font-family="monospace" font-weight="700">GLOBAL TRIGGER</text>
+      <rect x="48" y="68" width="54" height="32" rx="7" fill="var(--td-bg)" stroke="var(--td-border)" />
+      <text x="75" y="88" text-anchor="middle" fill="var(--td-text)" font-size="11" font-family="monospace" font-weight="700">Ctrl</text>
+      <text x="110" y="88" text-anchor="middle" fill="var(--td-text-muted)" font-size="12">+</text>
+      <rect x="118" y="68" width="50" height="32" rx="7" fill="var(--td-bg)" stroke="var(--td-border)" />
+      <text x="143" y="88" text-anchor="middle" fill="var(--td-text)" font-size="11" font-family="monospace" font-weight="700">Alt</text>
+      <text x="176" y="88" text-anchor="middle" fill="var(--td-text-muted)" font-size="12">+</text>
+      <rect x="184" y="68" width="40" height="32" rx="7" fill="var(--td-accent)" />
+      <text x="204" y="88" text-anchor="middle" fill="var(--td-accent-text)" font-size="12" font-family="monospace" font-weight="700">J</text>
+      <text x="48" y="124" fill="var(--td-text-muted)" font-size="10" font-family="monospace">Hyprland: SUPER + J</text>
+      <text x="48" y="142" fill="var(--td-secondary)" font-size="10" font-family="monospace">Custom: sidebar.hotkeys in init.lua</text>
+
+      <!-- Arrow -->
+      <line x1="308" y1="100" x2="358" y2="100" stroke="var(--td-accent)" stroke-width="2" stroke-dasharray="4 3" />
+
+      <!-- Right: Quick Deck Anatomy -->
+      <rect x="358" y="26" width="374" height="148" rx="14" fill="var(--td-surface-alt)" stroke="var(--td-secondary)" stroke-width="1.4" />
+      <rect x="378" y="42" width="90" height="22" rx="11" fill="var(--td-bg)" stroke="var(--td-border)" />
+      <circle cx="392" cy="53" r="4" fill="#34d399" />
+      <text x="403" y="57" fill="var(--td-text)" font-size="10" font-weight="700">84% Batt</text>
+      <text x="714" y="57" text-anchor="end" fill="var(--td-text-muted)" font-size="9.5" font-family="monospace">1-4 Noise · N · E · M · Ctrl+K · Esc</text>
+      <rect x="378" y="74" width="334" height="14" rx="7" fill="var(--td-bg)" />
+      <rect x="378" y="74" width="210" height="14" rx="7" fill="var(--td-accent)" />
+      <rect x="378" y="100" width="160" height="56" rx="12" fill="var(--td-accent)" />
+      <text x="394" y="124" fill="var(--td-accent-text)" font-size="11" font-weight="700">Noise Mode</text>
+      <text x="394" y="141" fill="var(--td-accent-text)" font-size="9.5">ANC Active [1-4 / N]</text>
+      <rect x="552" y="100" width="160" height="56" rx="12" fill="var(--td-bg)" stroke="var(--td-border)" />
+      <text x="568" y="124" fill="var(--td-secondary)" font-size="11" font-weight="700">EQ Curve</text>
+      <text x="568" y="141" fill="var(--td-text-muted)" font-size="9.5">Harman Warm [E / Ctrl+E]</text>
+    </svg>
+  )}
+
+  {variant === 'lua' && (
+    <svg viewBox="0 0 760 190" class="w-full h-auto" role="img" aria-label="Lua 5.4 lifecycle hooks and sandbox rate-limit pipeline">
+      <rect x="8" y="8" width="744" height="174" rx="16" fill="var(--td-surface)" stroke="var(--td-border)" />
+      {[
+        { x: 28, title: 'Event Trigger', line1: 'on_connect · on_battery', line2: 'actions.on_click()', col: 'var(--td-secondary)' },
+        { x: 274, title: 'Lua 5.4 Sandbox', line1: 'No os.execute / io / debug', line2: '1.5s hard timeout', col: 'var(--td-brand)' },
+        { x: 520, title: 'Safe Execution', line1: '250ms hardware rate limit', line2: 'tunedeck.set_noise / eq', col: 'var(--td-accent)' },
+      ].map((box, idx) => (
+        <g>
+          <rect x={box.x} y="38" width="212" height="114" rx="12" fill="var(--td-surface-alt)" stroke={box.col} stroke-width="1.4" />
+          <text x={box.x + 18} y="66" fill={box.col} font-size="10.5" font-family="monospace" font-weight="700">{`0${idx + 1} · ${box.title.toUpperCase()}`}</text>
+          <text x={box.x + 18} y="96" fill="var(--td-text)" font-size="11.5" font-weight="700">{box.line1}</text>
+          <text x={box.x + 18} y="118" fill="var(--td-text-muted)" font-size="10.5" font-family="monospace">{box.line2}</text>
+          {idx < 2 && <line x1={box.x + 212} y1="95" x2={box.x + 246} y2="95" stroke="var(--td-border)" stroke-width="2" />}
+        </g>
+      ))}
+    </svg>
+  )}
+
+  {variant === 'safety' && (
+    <svg viewBox="0 0 760 205" class="w-full h-auto" role="img" aria-label="Hardware safety boundaries and digital headroom protection diagram">
+      <rect x="8" y="8" width="744" height="189" rx="16" fill="var(--td-surface)" stroke="var(--td-border)" />
+      <!-- Blocked side -->
+      <rect x="28" y="28" width="334" height="148" rx="12" fill="var(--td-surface-alt)" stroke="#ff3d57" stroke-opacity="0.6" />
+      <text x="48" y="54" fill="#ff3d57" font-size="10.5" font-family="monospace" font-weight="700">BLOCKED BY SANDBOX</text>
+      <text x="48" y="82" fill="var(--td-text)" font-size="11.5">• Arbitrary shell / filesystem (os.execute, io)</text>
+      <text x="48" y="106" fill="var(--td-text)" font-size="11.5">• Raw unvalidated Bluetooth opcodes</text>
+      <text x="48" y="130" fill="var(--td-text)" font-size="11.5">• Rapid RFCOMM packet flooding (&lt;250ms)</text>
+      <text x="48" y="154" fill="var(--td-text-muted)" font-size="10" font-family="monospace">Unconfirmed writes require TUNEDECK_EXPERIMENTAL=1</text>
+
+      <!-- Safe side -->
+      <rect x="398" y="28" width="334" height="148" rx="12" fill="var(--td-surface-alt)" stroke="var(--td-secondary)" />
+      <text x="418" y="54" fill="var(--td-secondary)" font-size="10.5" font-family="monospace" font-weight="700">ACTIVE HARDWARE GUARDRAILS</text>
+      <text x="418" y="82" fill="var(--td-text)" font-size="11.5">• Pre-amp headroom trim (-peak dB)</text>
+      <text x="418" y="106" fill="var(--td-text)" font-size="11.5">• Serialized single-worker RFCOMM lock</text>
+      <text x="418" y="130" fill="var(--td-text)" font-size="11.5">• Honest OS BlueZ/Win32 PnP battery telemetry</text>
+      <text x="418" y="154" fill="var(--td-brand)" font-size="10" font-family="monospace">SQLite session EFC estimation (no fake BMS data)</text>
+    </svg>
+  )}
+
+  <figcaption class="mt-2.5 text-[11px] font-mono text-[var(--td-text-subtle)] text-center">
+    {variant === 'architecture' && 'Figure 1 — Four TuneDeck interfaces sharing one mutex-serialized hardware bridge.'}
+    {variant === 'install' && 'Figure 2 — Single global package install + built-in setup without activating a venv.'}
+    {variant === 'shortcuts' && 'Figure 3 — Global toggle shortcuts and in-deck keybindings.'}
+    {variant === 'lua' && 'Figure 4 — Sandboxed Lua 5.4 event loop and 250ms rate-limit gate.'}
+    {variant === 'safety' && 'Figure 5 — Defense-in-depth protections for Lua scripts, RFCOMM links, and EQ gain.'}
+  </figcaption>
+</figure>
