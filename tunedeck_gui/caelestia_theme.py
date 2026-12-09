@@ -126,7 +126,8 @@ class SidebarPalette:
     border: str = COLOR_BORDER
     accent: str = COLOR_JBL_ORANGE
     accent_text: str = "#FFFFFF"
-    secondary: str = "#00E5FF"
+    secondary: str = "#B8C1FF"  # Deliberate acoustic lavender paired with JBL Orange brand
+    brand: str = COLOR_JBL_ORANGE
     text_primary: str = COLOR_TEXT_PRIMARY
     text_secondary: str = COLOR_TEXT_SECONDARY
     text_muted: str = COLOR_TEXT_MUTED
@@ -135,15 +136,126 @@ class SidebarPalette:
     error: str = COLOR_ACCENT_RED
 
 
+BUILTIN_THEMES: dict[str, dict[str, str]] = {
+    "onyx": {
+        "label": "JBL Onyx",
+        "background": "#0B0C11",
+        "surface": "#13151E",
+        "surface_alt": "#1A1D29",
+        "hover": "#25293A",
+        "border": "#2C3144",
+        "accent": "#FF6600",
+        "accent_text": "#FFFFFF",
+        "secondary": "#B8C1FF",
+        "brand": "#FF6600",
+        "text_primary": "#F4F5F8",
+        "text_secondary": "#A1A8BD",
+        "text_muted": "#666E85",
+    },
+    "caelestia": {
+        "label": "Caelestia Dusk",
+        "background": "#101119",
+        "surface": "#171925",
+        "surface_alt": "#202333",
+        "hover": "#2A2E42",
+        "border": "#323751",
+        "accent": "#BAC3FF",
+        "accent_text": "#131317",
+        "secondary": "#FF7A2F",
+        "brand": "#FF6600",
+        "text_primary": "#ECEEF8",
+        "text_secondary": "#A4ABD0",
+        "text_muted": "#6C7394",
+    },
+    "catppuccin": {
+        "label": "Catppuccin Mocha",
+        "background": "#11111B",
+        "surface": "#181825",
+        "surface_alt": "#1E1E2E",
+        "hover": "#2A2A3E",
+        "border": "#313244",
+        "accent": "#CBA6F7",
+        "accent_text": "#11111B",
+        "secondary": "#FAB387",
+        "brand": "#FAB387",
+        "text_primary": "#CDD6F4",
+        "text_secondary": "#A6ADC8",
+        "text_muted": "#6C7086",
+    },
+    "nord": {
+        "label": "Nordic Studio",
+        "background": "#0E1116",
+        "surface": "#161B22",
+        "surface_alt": "#1F2630",
+        "hover": "#293240",
+        "border": "#303B4A",
+        "accent": "#88C0D0",
+        "accent_text": "#0E1116",
+        "secondary": "#B48EAD",
+        "brand": "#D08770",
+        "text_primary": "#ECEFF4",
+        "text_secondary": "#A3B1C2",
+        "text_muted": "#6E7C8E",
+    },
+    "amber": {
+        "label": "Cyber Amber",
+        "background": "#0D0B09",
+        "surface": "#17130F",
+        "surface_alt": "#221C16",
+        "hover": "#2D251C",
+        "border": "#3B3024",
+        "accent": "#FFB000",
+        "accent_text": "#120E09",
+        "secondary": "#B8C1FF",
+        "brand": "#FF6600",
+        "text_primary": "#F7F1E8",
+        "text_secondary": "#B8A996",
+        "text_muted": "#7A6D5E",
+    },
+}
+
+
+def apply_builtin_theme(pal: SidebarPalette, preset_id: str) -> bool:
+    """Populate *pal* with a named built-in theme preset if recognized."""
+    key = (preset_id or "").strip().lower()
+    spec = BUILTIN_THEMES.get(key)
+    if not spec:
+        return False
+    pal.source = f"builtin:{key}"
+    pal.scheme_name = spec["label"]
+    for attr in (
+        "background",
+        "surface",
+        "surface_alt",
+        "hover",
+        "border",
+        "accent",
+        "accent_text",
+        "secondary",
+        "brand",
+        "text_primary",
+        "text_secondary",
+        "text_muted",
+    ):
+        if attr in spec:
+            setattr(pal, attr, spec[attr])
+    return True
+
+
 def resolve_sidebar_palette(
     caelestia_sync: bool = True,
     lua_overrides: Optional[dict[str, str]] = None,
     scheme_path: Optional[Path] = None,
+    preset_override: Optional[str] = None,
 ) -> SidebarPalette:
-    """Resolve active palette from Caelestia / pywal / Windows / Qt desktop + Lua overrides."""
+    """Resolve active palette from built-in preset, Caelestia/pywal/OS accent, and Lua overrides."""
     pal = SidebarPalette()
+    lua_preset = (lua_overrides or {}).get("preset") or (lua_overrides or {}).get("theme")
+    chosen_preset = preset_override or (str(lua_preset) if lua_preset else None)
 
-    if caelestia_sync:
+    if chosen_preset and apply_builtin_theme(pal, chosen_preset):
+        pass
+    elif caelestia_sync:
         path = scheme_path or get_caelestia_scheme_path()
         if path.exists():
             try:

@@ -219,3 +219,22 @@ def test_cross_platform_system_audio_backends(monkeypatch):
     assert muted is True
     assert sa.set_system_volume(55) is True
     assert ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "55%"] in calls
+
+
+def test_builtin_themes_unified_with_web():
+    """Built-in desktop presets match web themes with deliberate orange/lavender pairing."""
+    from tunedeck_gui.caelestia_theme import BUILTIN_THEMES
+
+    assert set(BUILTIN_THEMES) == {"onyx", "caelestia", "catppuccin", "nord", "amber"}
+
+    onyx = resolve_sidebar_palette(caelestia_sync=False, lua_overrides={"preset": "onyx"})
+    assert onyx.accent == "#FF6600"
+    assert onyx.secondary == "#B8C1FF"
+
+    mocha = resolve_sidebar_palette(caelestia_sync=True, lua_overrides={"preset": "catppuccin"})
+    assert mocha.scheme_name == "Catppuccin Mocha"
+    assert mocha.accent == "#CBA6F7"
+
+    nord = resolve_sidebar_palette(preset_override="nord")
+    assert nord.scheme_name == "Nordic Studio"
+    assert nord.accent == "#88C0D0"

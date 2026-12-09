@@ -66,6 +66,7 @@ from jblpc.system_audio import (
 
 from ..bridge import GuiControllerBridge
 from ..caelestia_theme import (
+    BUILTIN_THEMES,
     SidebarPalette,
     build_sidebar_stylesheet,
     get_caelestia_scheme_path,
@@ -199,6 +200,7 @@ class SidebarWindow(QMainWindow):
         self._customize_mode = False
         self._active_preset_id: Optional[str] = None
         self._tray_accent_override: Optional[str] = None
+        self._theme_preset_override: Optional[str] = None
         self._action_states: dict[str, bool] = {}
         self._last_hotplug_attempt: float = 0.0
         self._shown_ts: float = 0.0
@@ -678,6 +680,14 @@ class SidebarWindow(QMainWindow):
                 qp.triggered.connect(lambda _=False, pr=p: self._apply_lua_preset(pr))
                 pre_menu.addAction(qp)
 
+        theme_menu = menu.addMenu(get_qicon("sparkles", 18, self.palette.secondary), "Theme Palette")
+        for tid, tspec in BUILTIN_THEMES.items():
+            tact = QAction(tspec["label"], theme_menu)
+            tact.setCheckable(True)
+            tact.setChecked(self.palette.scheme_name == tspec["label"])
+            tact.triggered.connect(lambda _=False, pid=tid: self._set_theme_preset(pid))
+            theme_menu.addAction(tact)
+
         menu.addSeparator()
         menu.addAction(
             get_qicon("sliders", 18, self.palette.text_primary),
@@ -1036,12 +1046,26 @@ QLineEdit:focus {{
 }}
 """
 
+    def _set_theme_preset(self, preset_id: str) -> None:
+        self._theme_preset_override = preset_id
+        self._apply_lua_and_theme()
+        self._rebuild_tray_menu(force=True)
+        self._update_tray_icon()
+        if self._studio_window is not None:
+            try:
+                from ..theme import build_app_stylesheet
+                self._studio_window.setStyleSheet(build_app_stylesheet(self.palette))
+            except Exception:
+                pass
+        self._toast_banner.show_toast("Theme", self.palette.scheme_name, self.palette.accent)
+
     def _apply_lua_and_theme(self) -> None:
         sb = self.lua_snapshot.sidebar
         prev_scheme = self.palette.scheme_name if hasattr(self, "palette") else ""
         self.palette = resolve_sidebar_palette(
             caelestia_sync=sb.caelestia_sync,
             lua_overrides=self.lua_snapshot.theme,
+            preset_override=self._theme_preset_override,
         )
         self.setStyleSheet(build_sidebar_stylesheet(self.palette, opacity=sb.opacity) + self._extra_qss())
 
