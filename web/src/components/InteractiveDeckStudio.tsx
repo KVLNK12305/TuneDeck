@@ -7,7 +7,6 @@ import {
   MessageSquare,
   Shield,
   Sliders,
-  Sparkles,
   Volume2,
   VolumeX,
   Waves,
@@ -360,7 +359,7 @@ export function InteractiveDeckStudio() {
         <div className="lg:col-span-7 rounded-2xl border border-[var(--td-border)] bg-[var(--td-bg)] p-4 flex flex-col justify-between gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[var(--td-accent)]" />
+              <Waves className="h-4 w-4 text-[var(--td-secondary)]" />
               <span className="text-xs font-bold tracking-wider uppercase text-[var(--td-text-muted)]">
                 {visibleBands.length}-Band Spline Equalizer
               </span>
@@ -427,29 +426,34 @@ export function InteractiveDeckStudio() {
             ))}
           </svg>
 
-          {/* Band Sliders */}
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${visibleBands.length}, minmax(0, 1fr))` }}>
-            {visibleBands.map((gain, i) => (
-              <div key={model.freqs[i]} className="flex flex-col items-center gap-1">
-                <input
-                  type="range"
-                  min={-12}
-                  max={12}
-                  value={gain}
-                  onChange={(e) => {
-                    const next = [...bands];
-                    next[i] = Number(e.target.value);
-                    setBands(next);
-                    setActivePreset('Custom');
-                  }}
-                  aria-label={`${model.freqs[i]} gain`}
-                  className="h-12 w-3 cursor-pointer accent-[var(--td-accent)] [writing-mode:vertical-lr] [direction:rtl]"
-                />
-                <span className="text-[10px] font-semibold tabular-nums text-[var(--td-text-muted)]">
-                  {gain > 0 ? `+${gain}` : gain}
-                </span>
-              </div>
-            ))}
+          {/* Band Sliders (scrollable on narrow mobile viewports) */}
+          <div className="overflow-x-auto pb-1">
+            <div
+              className="grid gap-1.5 min-w-[300px]"
+              style={{ gridTemplateColumns: `repeat(${visibleBands.length}, minmax(0, 1fr))` }}
+            >
+              {visibleBands.map((gain, i) => (
+                <div key={model.freqs[i]} className="flex flex-col items-center gap-1">
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    value={gain}
+                    onChange={(e) => {
+                      const next = [...bands];
+                      next[i] = Number(e.target.value);
+                      setBands(next);
+                      setActivePreset('Custom');
+                    }}
+                    aria-label={`${model.freqs[i]} gain`}
+                    className="h-12 w-3 cursor-pointer accent-[var(--td-accent)] [writing-mode:vertical-lr] [direction:rtl]"
+                  />
+                  <span className="text-[10px] font-semibold tabular-nums text-[var(--td-text-muted)]">
+                    {gain > 0 ? `+${gain}` : gain}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

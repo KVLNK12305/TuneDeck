@@ -247,7 +247,7 @@ function initFloatingNavbar(): void {
  * - Whenever scroll settles near or enters a [data-reading-stop] checkpoint, smoothly brakes
  *   camera rotation back to flat 0° so text is crisp and updates the right-edge Camera Rail.
  */
-function initSpatialOrientationAndReadingStops(): void {
+function initSpatialOrientationAndReadingStops(isDesktop: boolean): void {
   const world = document.getElementById('td-spatial-world');
   const wearBtn = document.getElementById('td-wear-headset-btn');
   const wearLabel = document.getElementById('td-wear-headset-label');
@@ -268,6 +268,7 @@ function initSpatialOrientationAndReadingStops(): void {
   let headsetWorn = false;
   let activeStopIdx = 0;
   let brakeTimer: number | null = null;
+  let isOrbiting = false;
   let footerVisible = false;
 
   const updateRailVisibility = () => {
@@ -330,13 +331,14 @@ function initSpatialOrientationAndReadingStops(): void {
   };
 
   const brakeCameraToReadingStop = () => {
+    isOrbiting = false;
     setViewportOrigin();
     gsap.to(world, {
       rotateX: 0,
       rotateY: 0,
       rotateZ: 0,
       scale: 1,
-      duration: 0.55,
+      duration: 0.45,
       ease: 'power3.out',
       overwrite: 'auto',
     });
@@ -346,12 +348,9 @@ function initSpatialOrientationAndReadingStops(): void {
 
   const applyDeskRestTilt = (animate = false) => {
     setViewportOrigin();
-    const props = {
-      rotateX: 2.8,
-      rotateY: -4.2,
-      rotateZ: -0.75,
-      scale: 0.985,
-    };
+    const props = isDesktop
+      ? { rotateX: 2.8, rotateY: -4.2, rotateZ: -0.75, scale: 0.985 }
+      : { rotateX: 1.8, rotateY: 0, rotateZ: 0, scale: 0.99 };
     if (animate) {
       gsap.to(world, { ...props, duration: 0.85, ease: 'power3.out', overwrite: 'auto' });
     } else {
@@ -461,20 +460,19 @@ function initSpatialOrientationAndReadingStops(): void {
         window.clearTimeout(brakeTimer);
       }
 
-      if (absVel > 160) {
-        // Gentle directional camera bank while gliding between stops
+      if (absVel > 240 && !isOrbiting) {
+        isOrbiting = true;
         const dir = vel > 0 ? 1 : -1;
-        const magnitude = Math.min(3.2, absVel / 900);
         setViewportOrigin();
         gsap.to(world, {
-          rotateX: dir * -magnitude * 1.15,
-          rotateY: (activeStopIdx % 2 === 0 ? -1 : 1) * magnitude * 0.9,
-          scale: 1 - magnitude * 0.004,
+          rotateX: dir * (isDesktop ? -1.8 : -1.1),
+          rotateY: isDesktop ? (activeStopIdx % 2 === 0 ? -1.4 : 1.4) : 0,
+          scale: 0.992,
           duration: 0.28,
           ease: 'power2.out',
           overwrite: 'auto',
         });
-        if (storyAxis) storyAxis.textContent = `ORBITING · ${Math.round(absVel)} px/s`;
+        if (storyAxis) storyAxis.textContent = 'ORBITING';
         setRailActive(activeStopIdx, false);
       }
 
@@ -552,9 +550,9 @@ export function initTuneDeckScroll(): void {
       });
     });
 
-    // 3. Desktop 3D VR orientation + camera reading stops
-    mm.add('(min-width: 768px) and (prefers-reduced-motion: no-preference)', () => {
-      initSpatialOrientationAndReadingStops();
+    // 3. VR orientation + camera reading stops (desktop & mobile)
+    mm.add('(prefers-reduced-motion: no-preference)', () => {
+      initSpatialOrientationAndReadingStops(window.innerWidth >= 768);
     });
 
     // 4. General entrance & scroll choreography (all screen widths, non-reduced motion)

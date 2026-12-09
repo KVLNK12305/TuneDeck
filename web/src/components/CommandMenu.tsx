@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Command } from 'cmdk';
 import { Drawer } from 'vaul';
-import { BookOpen, Home, Menu, Palette, Search, Shield, Sparkles, Terminal } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Home, Menu, Palette, Search, Shield, Terminal } from 'lucide-react';
 import {
   TUNEDECK_THEMES,
   applyTuneDeckTheme,
@@ -211,7 +211,7 @@ export function CommandMenu() {
                     onSelect={() => window.open('https://github.com/KVLNK12305/TuneDeck', '_blank')}
                     className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--td-text)] aria-selected:bg-[var(--td-accent)] aria-selected:text-[var(--td-accent-text)] cursor-pointer"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <ArrowUpRight className="h-3.5 w-3.5" />
                     <span>Open GitHub Repository</span>
                   </Command.Item>
                 </Command.Group>
