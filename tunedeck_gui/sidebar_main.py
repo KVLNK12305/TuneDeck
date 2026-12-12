@@ -190,6 +190,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
     app = create_application()
+    app.setDesktopFileName("io.github.tunedeck.tunedeck-sidebar")
     persist_tray = not bool(args.no_tray)
     app.setQuitOnLastWindowClosed(not persist_tray)
 
