@@ -6,6 +6,7 @@ for development/testing without the actual headset.
 """
 
 import os
+from contextlib import nullcontext
 import random
 import time
 from dataclasses import dataclass, field
@@ -228,11 +229,15 @@ class HeadsetController:
 
     @property
     def connected(self) -> bool:
+        if self._simulate:
+            return self.state.connected
+        if self.state.connected and self._connection is not None and not self._connection.connected:
+            self.state.connected = False
         return self.state.connected
 
     @property
     def is_connected(self) -> bool:
-        return self.state.connected
+        return self.connected
 
     def set_profile(self, profile: DeviceProfile):
         """Update active profile and reconfigure state."""
@@ -449,19 +454,21 @@ class HeadsetController:
             self._add_log(f"✗ {self.last_error}")
             return False
 
-        success = self._connection.send_command(OP_NOISE_SET, payload)
-        if success:
-            self.state.noise_mode = mode
-            self._add_log(f"🔇 Noise mode → {MODE_NAMES[mode]}")
+        io_lock = getattr(self._connection, "_io_lock", None)
+        with (io_lock if io_lock is not None else nullcontext()):
+            success = self._connection.send_command(OP_NOISE_SET, payload)
+            if success:
+                self.state.noise_mode = mode
+                self._add_log(f"🔇 Noise mode → {MODE_NAMES[mode]}")
 
-            frames = self._connection.receive(timeout=1.5)
-            for frame in frames:
-                if frame.noise_mode is not None:
-                    self.state.noise_mode = frame.noise_mode
-                    self._add_log(f"  ← Confirmed: {MODE_NAMES[frame.noise_mode]}")
-        else:
-            self.last_error = self._connection.last_error or "Failed to send noise command."
-            self._add_log(f"✗ {self.last_error}")
+                frames = self._connection.receive(timeout=1.5)
+                for frame in frames:
+                    if frame.noise_mode is not None:
+                        self.state.noise_mode = frame.noise_mode
+                        self._add_log(f"  ← Confirmed: {MODE_NAMES[frame.noise_mode]}")
+            else:
+                self.last_error = self._connection.last_error or "Failed to send noise command."
+                self._add_log(f"✗ {self.last_error}")
 
         self._notify()
         return success
@@ -547,7 +554,10 @@ class HeadsetController:
                 self._add_log(f"🔋 Battery: {self.state.battery_level}%")
                 return
 
-        # 2. Fallback to RFCOMM battery telemetry if available
+        # 2. Fallback to RFCOMM battery telemetry only when experimental opcodes are enabled
+        # (0x0403 / 0x0402 hit unverified PMU registers that can trigger firmware resets).
+        if not experimental_commands_enabled():
+            return
         if not self._connection or not self.state.connected:
             return
 
