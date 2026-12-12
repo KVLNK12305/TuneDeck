@@ -21,6 +21,7 @@ _BT_BATTERY_FMTID_STR = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5}"
 _BT_BATTERY_PID = 2
 
 _DIGCF_PRESENT = 0x02
+_DIGCF_ALLCLASSES = 0x04
 _SPDRP_DEVICEDESC = 0
 _SPDRP_FRIENDLYNAME = 12
 
@@ -118,7 +119,7 @@ def _load_win_libs():
 
 
 def _iter_bt_pnp_nodes(present_only: bool = False):
-    """Yield (setupapi, cfgmgr32, hdev, devinfo, name, instance_id, is_ok) for Bluetooth PnP nodes."""
+    """Yield (setupapi, hdev, devinfo, name, instance_id, is_ok) for Bluetooth PnP nodes."""
     if not sys.platform.startswith("win"):
         return
     from ctypes import wintypes
@@ -181,7 +182,7 @@ def find_windows_jbl_devices_native() -> Optional[list[dict]]:
             if m:
                 raw_mac = m.group(1).upper()
                 mac = ":".join(raw_mac[i:i + 2] for i in range(0, 12, 2))
-            if not mac and not name:
+            if not mac:
                 continue
 
             key = (mac, name or mac)
@@ -275,31 +276,55 @@ def get_system_battery_level_win32(address: str) -> Optional[int]:
     try:
         from ctypes import wintypes
 
-        batt_key = _DEVPROPKEY(_GUID.from_str(_BT_BATTERY_FMTID_STR), _BT_BATTERY_PID)
-        prop_type = wintypes.ULONG()
-        req = wintypes.DWORD()
-        buf = (ctypes.c_ubyte * 4)()
+        setupapi, _cfgmgr32 = _load_win_libs()
+        # Query BTHENUM across all classes so System -> Hands-Free AG nodes are included.
+        hdev = setupapi.SetupDiGetClassDevsW(
+            None,
+            "BTHENUM",
+            None,
+            _DIGCF_PRESENT | _DIGCF_ALLCLASSES,
+        )
+        invalid_handle = ctypes.c_void_p(-1).value
+        if not hdev or hdev == invalid_handle:
+            return None
 
-        for setupapi, hdev, di, _name, inst_id, _is_ok in _iter_bt_pnp_nodes(present_only=True):
-            if clean_addr not in inst_id.upper():
-                continue
-            ok = setupapi.SetupDiGetDevicePropertyW(
-                hdev,
-                ctypes.byref(di),
-                ctypes.byref(batt_key),
-                ctypes.byref(prop_type),
-                buf,
-                4,
-                ctypes.byref(req),
-                0,
-            )
-            if ok and req.value >= 1:
-                if req.value == 1:
-                    val = int(buf[0])
-                else:
-                    val = int.from_bytes(bytes(buf[:4]), "little", signed=False)
-                if 0 <= val <= 100:
-                    return val
-        return None
+        try:
+            batt_key = _DEVPROPKEY(_GUID.from_str(_BT_BATTERY_FMTID_STR), _BT_BATTERY_PID)
+            prop_type = wintypes.ULONG()
+            req = wintypes.DWORD()
+            buf = (ctypes.c_ubyte * 4)()
+            inst_buf = ctypes.create_unicode_buffer(512)
+            di = _SP_DEVINFO_DATA()
+            di.cbSize = ctypes.sizeof(_SP_DEVINFO_DATA)
+            idx = 0
+
+            while setupapi.SetupDiEnumDeviceInfo(hdev, idx, ctypes.byref(di)):
+                idx += 1
+                if not setupapi.SetupDiGetDeviceInstanceIdW(
+                    hdev, ctypes.byref(di), inst_buf, 512, ctypes.byref(req)
+                ):
+                    continue
+                if clean_addr not in inst_buf.value.upper():
+                    continue
+                ok = setupapi.SetupDiGetDevicePropertyW(
+                    hdev,
+                    ctypes.byref(di),
+                    ctypes.byref(batt_key),
+                    ctypes.byref(prop_type),
+                    buf,
+                    4,
+                    ctypes.byref(req),
+                    0,
+                )
+                if ok and req.value >= 1:
+                    if req.value == 1:
+                        val = int(buf[0])
+                    else:
+                        val = int.from_bytes(bytes(buf[:4]), "little", signed=False)
+                    if 0 <= val <= 100:
+                        return val
+            return None
+        finally:
+            setupapi.SetupDiDestroyDeviceInfoList(hdev)
     except Exception:
         return None
