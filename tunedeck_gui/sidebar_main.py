@@ -87,6 +87,11 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
             window.reclaim_connection()
         elif c == "reclaim":
             window.reclaim_connection()
+        elif c == "studio" or c.startswith("studio:"):
+            tab = c.split(":", 1)[1].strip() if ":" in c else "sound"
+            if tab not in ("sound", "eq", "health"):
+                tab = "sound"
+            window._open_full_gui(tab=tab)
         elif c == "quit":
             window._quit_app()
 

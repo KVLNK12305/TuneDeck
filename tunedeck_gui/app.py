@@ -74,9 +74,16 @@ def run_gui(
 ) -> int:
     """Launch the GUI application.
 
-    Hardware mode by default: the paired JBL device is discovered and its
-    profile chosen from its name. `model` overrides the profile in either mode.
+    Hardware mode by default: if a Quick Deck daemon (`tunedeck-sidebar`) is
+    already running, delegate to it over IPC so Studio and Quick Deck share the
+    live controller bridge and RFCOMM socket in-process.
     """
+    if not simulate and model is None and address is None:
+        from .sidebar_main import get_ipc_socket_path, send_ipc_command
+
+        if send_ipc_command(f"studio:{initial_tab}", get_ipc_socket_path()):
+            return 0
+
     app = create_application()
 
     bridge = GuiControllerBridge(
