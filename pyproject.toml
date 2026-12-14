@@ -15,9 +15,9 @@ authors = [
 dependencies = [
     "textual>=0.50.0",
     "rich>=13.0.0",
-    "platformdirs>=4.0.0",
+    "platformdirs>=4.14.9",
     "PySide6-Essentials>=6.5.0",
-    "dbus-fast>=2.0.0; sys_platform == 'linux'",
+    "dbus-fast>=5.2.0; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
@@ -31,8 +31,8 @@ test = [
 
 [dependency-groups]
 dev = [
-    "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
 ]
 
 [project.scripts]
