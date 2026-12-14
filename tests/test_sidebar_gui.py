@@ -238,3 +238,57 @@ def test_builtin_themes_unified_with_web():
     nord = resolve_sidebar_palette(preset_override="nord")
     assert nord.scheme_name == "Nordic Studio"
     assert nord.accent == "#88C0D0"
+
+
+def test_run_gui_delegates_to_running_sidebar_ipc(monkeypatch):
+    """tunedeck-gui delegates to a running Quick Deck daemon over IPC so both share RFCOMM/state."""
+    import tunedeck_gui.app as app_mod
+    import tunedeck_gui.sidebar_main as sm
+
+    sent = []
+    monkeypatch.setattr(sm, "send_ipc_command", lambda cmd, sock=None: sent.append(cmd) or True)
+
+    def fail_bridge(*_a, **_kw):
+        raise AssertionError("GuiControllerBridge should not be spawned when delegating via IPC")
+
+    monkeypatch.setattr(app_mod, "GuiControllerBridge", fail_bridge)
+    assert app_mod.run_gui(simulate=False, initial_tab="eq") == 0
+    assert sent == ["studio:eq"]
+
+
+def test_sidebar_studio_ipc_and_theme_sync(qapp, tmp_path, monkeypatch):
+    """IPC 'studio:<tab>' opens Studio in-process and tray theme presets sync Studio's palette."""
+    import time
+    import tunedeck_gui.sidebar_main as sm
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    lua_path = tmp_path / "init.lua"
+    ensure_default_lua_config(lua_path)
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
+    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=lua_path), daemon_mode=True)
+
+    port_file = tmp_path / "deck_studio.port"
+    srv = sm._start_ipc_server(win, port_file)
+    assert srv is not None
+    try:
+        assert sm.send_ipc_command("studio:eq", port_file) is True
+        deadline = time.monotonic() + 2.0
+        while win._studio_window is None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        assert win._studio_window is not None
+        assert win._studio_window.tabs.currentIndex() == 0
+
+        win._set_theme_preset("amber")
+        assert win._studio_window.palette.accent == "#FFB000"
+        assert win._studio_window.palette.scheme_name == "Cyber Amber"
+    finally:
+        if win._studio_window is not None:
+            win._studio_window.close()
+        win._ipc_stop.set()
+        srv.close()
+        win.close()
+        bridge.shutdown()

@@ -97,6 +97,7 @@ class MainWindow(QMainWindow):
         standalone: bool = True,
         on_deck_requested_cb: Optional[Callable[[], None]] = None,
         on_closed_cb: Optional[Callable[[], None]] = None,
+        theme_preset_override: Optional[str] = None,
     ):
         super().__init__(parent)
         self.bridge = bridge
@@ -104,8 +105,12 @@ class MainWindow(QMainWindow):
         self._on_deck_requested_cb = on_deck_requested_cb
         self._on_closed_cb = on_closed_cb
         self._system_theme_sync = True
+        self._theme_preset_override = theme_preset_override
         self._lua_engine = LuaEngine()
-        self.palette = resolve_sidebar_palette(caelestia_sync=True)
+        self.palette = resolve_sidebar_palette(
+            caelestia_sync=True,
+            preset_override=self._theme_preset_override,
+        )
         self.tray_icon = None
         self.tray_battery_action = None
 
@@ -256,6 +261,7 @@ class MainWindow(QMainWindow):
         self.palette = resolve_sidebar_palette(
             caelestia_sync=self._system_theme_sync and snap.sidebar.caelestia_sync,
             lua_overrides=snap.theme if self._system_theme_sync else None,
+            preset_override=self._theme_preset_override if self._system_theme_sync else None,
         )
         self.setStyleSheet(build_app_stylesheet(self.palette))
         self.device_bar.apply_palette(self.palette)
@@ -283,6 +289,11 @@ class MainWindow(QMainWindow):
         snap = snap or self._lua_engine.reload()
         if snap.ok and snap.presets:
             self.eq_widget.set_lua_presets(snap.presets, self.bridge.set_all_eq_bands)
+
+    def apply_theme_preset(self, preset_id: Optional[str]) -> None:
+        """Sync theme preset override from Quick Deck / tray menu across all Studio widgets."""
+        self._theme_preset_override = preset_id or None
+        self._apply_dynamic_theme()
 
     def _on_theme_sync_toggled(self, enabled: bool) -> None:
         self._system_theme_sync = enabled

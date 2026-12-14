@@ -1050,14 +1050,13 @@ QLineEdit:focus {{
         self._theme_preset_override = preset_id
         self._apply_lua_and_theme()
         self._rebuild_tray_menu(force=True)
-        self._update_tray_icon()
+        self._update_tray_icon(self.bridge.current_state)
         if self._studio_window is not None:
             try:
-                from ..theme import build_app_stylesheet
-                self._studio_window.setStyleSheet(build_app_stylesheet(self.palette))
+                self._studio_window.apply_theme_preset(self._theme_preset_override)
             except Exception:
                 pass
-        self._toast_banner.show_toast("Theme", self.palette.scheme_name, self.palette.accent)
+        self._show_toast("Theme", self.palette.scheme_name)
 
     def _apply_lua_and_theme(self) -> None:
         sb = self.lua_snapshot.sidebar
@@ -1509,14 +1508,13 @@ QLineEdit:focus {{
                 standalone=False,
                 on_deck_requested_cb=self.toggle_sidebar,
                 on_closed_cb=self._on_studio_closed,
+                theme_preset_override=self._theme_preset_override,
             )
             studio.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
             state = self.bridge.current_state
             studio._on_state_updated(state)
-            studio.device_bar.update_connection_state(
-                state.connected,
-                "Connected" if state.connected else "Disconnected",
-            )
+            conn_msg = "Connected" if state.connected else (self.bridge.controller.last_error or "Disconnected")
+            studio.device_bar.update_connection_state(state.connected, conn_msg)
             self._studio_window = studio
 
         self._studio_window.open_tab(tab)
