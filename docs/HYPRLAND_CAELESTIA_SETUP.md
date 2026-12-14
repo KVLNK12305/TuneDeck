@@ -137,3 +137,5 @@ return {
 | `tunedeck-sidebar --daemon` | Run in background; auto-opens on JBL Bluetooth connect |
 | `tunedeck-sidebar --toggle` | Toggle visibility (bind to `SUPER + J`) |
 | `tunedeck-sidebar --reload-lua` | Hot-reload `init.lua` and Caelestia colors |
+| `tunedeck-gui` | Open Audio Studio (delegates to the running daemon over IPC so RFCOMM, state, and theme stay in sync) |
+| `systemctl --user restart tunedeck-sidebar.service` | Cleanly restart the systemd-managed daemon (prefer this over `--replace`, since `Restart=always` would otherwise respawn a second instance) |

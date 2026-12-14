@@ -80,6 +80,13 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     rules.
   </p>
   <pre><code set:text={linuxInstallCmds} /></pre>
+  <blockquote>
+    <strong>Restarting the Linux daemon:</strong> When <code>tunedeck-sidebar.service</code> is
+    enabled under <code>systemd --user</code> (<code>Restart=always</code>), restart it with
+    <code>systemctl --user restart tunedeck-sidebar.service</code> rather than
+    <code>tunedeck-sidebar --replace --daemon</code>, which would trigger systemd to respawn a
+    second instance. Use <code>--replace --daemon</code> only for standalone or Windows runs.
+  </blockquote>
 
   <h2>Environment Variables</h2>
   <p>

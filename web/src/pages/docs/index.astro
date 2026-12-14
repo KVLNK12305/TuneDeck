@@ -77,14 +77,16 @@ import DocsIllustration from '../../components/DocsIllustration.astro';
   </p>
   <ul>
     <li>
-      <strong>Transport &amp; Protocol Isolation:</strong> Hardware communication uses rate-limited,
-      lock-guarded commands so Quick Deck, Audio Studio, and Lua hooks stay synchronized without
-      overlapping writes.
+      <strong>Transport &amp; IPC Synchronization:</strong> Hardware communication uses rate-limited,
+      lock-guarded commands, and launching <code>tunedeck-gui</code> while
+      <code>tunedeck-sidebar --daemon</code> is running automatically delegates over IPC so both
+      windows share a single live RFCOMM connection, device state, and Lua hooks without overlapping
+      writes.
     </li>
     <li>
-      <strong>Theme Synchronization:</strong> Switch between <em>JBL Onyx</em> and
-      <em>Caelestia</em> themes — or sync automatically with Caelestia / Hyprland color palettes on
-      Linux.
+      <strong>Theme Synchronization:</strong> Switch between <em>JBL Onyx</em>, built-in presets,
+      and <em>Caelestia</em> themes from the tray or Studio — palette changes sync across both Quick
+      Deck and Audio Studio windows.
     </li>
     <li>
       <strong>Cross-Platform Storage:</strong> Configs and local Lua scripts live under

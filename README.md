@@ -120,6 +120,10 @@ tunedeck cli status   # scriptable CLI
 
 Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware.
 
+> **Keeping Audio Studio & Quick Deck in sync:**
+> - When `tunedeck-sidebar --daemon` is running, launching `tunedeck-gui` (without `--sim`, `--model`, or `--address`) automatically delegates to the running daemon over IPC so both windows share the same Bluetooth RFCOMM connection, live device state, and tray theme preset.
+> - **Restarting the background daemon:** On Linux with `systemd --user` (`tunedeck-sidebar.service`, which sets `Restart=always`), restart via `systemctl --user restart tunedeck-sidebar.service` instead of `tunedeck-sidebar --replace --daemon` (sending `--replace` triggers systemd's auto-restart and can spawn two instances). On Windows or standalone runs without systemd, use `tunedeck-sidebar --replace --daemon`.
+
 ### Shortcuts & Keyboard Mappings
 
 #### Global Shortcuts
