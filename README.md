@@ -116,9 +116,10 @@ tunedeck              # terminal UI
 tunedeck-gui          # desktop Audio Studio (Qt6 / PySide6)
 tunedeck-sidebar      # tray icon & Lua quick-control deck (--daemon / --toggle)
 tunedeck cli status   # scriptable CLI
+tunedeck update       # check & install latest updates (or click Update in Studio / Tray)
 ```
 
-Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware.
+Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon.
 
 > **Keeping Audio Studio & Quick Deck in sync:**
 > - When `tunedeck-sidebar --daemon` is running, launching `tunedeck-gui` (without `--sim`, `--model`, or `--address`) automatically delegates to the running daemon over IPC so both windows share the same Bluetooth RFCOMM connection, live device state, and tray theme preset.

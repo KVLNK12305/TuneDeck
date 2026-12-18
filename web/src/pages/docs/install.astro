@@ -88,6 +88,24 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     second instance. Use <code>--replace --daemon</code> only for standalone or Windows runs.
   </blockquote>
 
+  <h2>Updating TuneDeck</h2>
+  <p>
+    Keep your installation up to date from the CLI or directly inside the UI:
+  </p>
+  <ul>
+    <li>
+      <strong>CLI:</strong> Run <code>tunedeck update</code> (or <code>tunedeck update --check</code>
+      to check without installing, or <code>tunedeck-sidebar --update</code>). It automatically
+      detects whether you installed via <code>git</code> clone, <code>uv tool</code>, or
+      <code>pip</code>, upgrades cleanly, and restarts the Quick Deck daemon if running.
+    </li>
+    <li>
+      <strong>Desktop UI:</strong> Click the <strong>Update</strong> button in the Audio Studio
+      header bar, choose <strong>Check for Updates…</strong> from the Quick Deck tray menu, or run
+      it from the <code>Ctrl+K</code> Command Palette.
+    </li>
+  </ul>
+
   <h2>Environment Variables</h2>
   <p>
     Two optional environment variables control target selection and guarded experimental operations:
