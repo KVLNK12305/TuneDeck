@@ -366,6 +366,7 @@ class MainWindow(QMainWindow):
         self.device_bar.theme_sync_toggled.connect(self._on_theme_sync_toggled)
         self.device_bar.deck_requested.connect(self._on_deck_requested)
         self.device_bar.command_palette_requested.connect(self.open_command_palette)
+        self.device_bar.update_requested.connect(self._check_and_install_update)
 
         self.noise_control.mode_changed.connect(self.bridge.set_noise_mode)
         self.eq_widget.band_adjusted.connect(self.bridge.set_eq_band)
@@ -379,6 +380,48 @@ class MainWindow(QMainWindow):
         self.bridge.signals.connection_changed.connect(self._on_connection_changed)
         self.bridge.signals.error_occurred.connect(self._on_error_occurred)
         self.bridge.signals.power_off_completed.connect(self._on_power_off_completed)
+
+    def _check_and_install_update(self) -> None:
+        """Check for upstream TuneDeck updates in a worker thread and offer 1-click upgrade."""
+        import threading
+        from PySide6.QtWidgets import QMessageBox
+        from jblpc.updater import check_for_updates, run_update
+
+        self.toast_stack.push("Updates", "Checking for TuneDeck updates…", self.palette.accent)
+
+        def _worker():
+            status = check_for_updates(timeout=6.0)
+            QTimer.singleShot(0, self, lambda s=status: _on_checked(s))
+
+        def _on_checked(status):
+            if not status.ok:
+                self.toast_stack.push("Updates", status.message, self.palette.warning)
+                return
+            if not status.available:
+                self.toast_stack.push("Up to Date", status.message, self.palette.success)
+                return
+            ans = QMessageBox.question(
+                self,
+                "TuneDeck Update Available",
+                f"{status.message}\n\nInstall update now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            self.toast_stack.push("Updating", "Installing latest TuneDeck…", self.palette.accent)
+
+            def _apply():
+                res = run_update(check_only=False, restart_daemon=True)
+                QTimer.singleShot(0, self, lambda r=res: _on_applied(r))
+
+            threading.Thread(target=_apply, daemon=True).start()
+
+        def _on_applied(res):
+            color = self.palette.success if res.ok else self.palette.error
+            self.toast_stack.push("Update Complete" if res.ok else "Update Failed", res.message, color)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_state_updated(self, state):
         self.device_spotlight.update_from_state(state)

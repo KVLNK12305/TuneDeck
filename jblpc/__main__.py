@@ -10,6 +10,7 @@ Usage:
     tunedeck gui                 # Audio Studio GUI
     tunedeck sidebar             # Quick Control SideDeck
     tunedeck setup               # Configure shortcuts, autostart & activate SideDeck
+    tunedeck update              # Check for and install TuneDeck updates
 """
 
 import sys
@@ -25,6 +26,12 @@ def main():
         from .setup_cmd import run_setup
         setup_args = [a for a in args if a not in ("setup", "install", "activate", "--setup")]
         sys.exit(run_setup(setup_args))
+
+    # Self-update (`tunedeck update [--check]`, `tunedeck --update`)
+    if "--update" in args or (args and args[0] == "update"):
+        from .updater import run_update_cli
+        upd_args = [a for a in args if a not in ("update", "--update")]
+        sys.exit(run_update_cli(upd_args))
 
     # Check for simulation flag
     simulate = "--sim" in args

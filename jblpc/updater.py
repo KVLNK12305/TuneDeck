@@ -1,0 +1,462 @@
+"""
+Self-update support for TuneDeck (CLI, Quick Deck tray, and Studio).
+
+Supports:
+- Git checkout / editable installs (`git pull --ff-only` + `uv sync` / `pip install -e .`)
+- Global `uv tool` installs (`uv tool install --force git+https://github.com/KVLNK12305/TuneDeck.git`)
+- Standard `pip` / `.venv` installs (`pip install --upgrade git+https://github.com/KVLNK12305/TuneDeck.git`)
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+REPO_OWNER = "KVLNK12305"
+REPO_NAME = "TuneDeck"
+REPO_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}.git"
+GIT_INSTALL_SPEC = f"git+{REPO_URL}"
+GITHUB_COMMITS_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/commits/main"
+
+
+@dataclass
+class UpdateStatus:
+    """Result of checking whether a newer TuneDeck revision is available."""
+
+    ok: bool
+    available: bool
+    method: str
+    current_version: str
+    current_commit: Optional[str] = None
+    latest_commit: Optional[str] = None
+    commits_behind: int = 0
+    message: str = ""
+
+
+@dataclass
+class UpdateResult:
+    """Result of running an in-place TuneDeck update."""
+
+    ok: bool
+    updated: bool
+    method: str
+    message: str
+    restarted_daemon: bool = False
+
+
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("tunedeck")
+    except Exception:
+        return "0.4.0"
+
+
+def _find_git_root() -> Optional[Path]:
+    here = Path(__file__).resolve().parent.parent
+    if (here / ".git").exists():
+        return here
+    return None
+
+
+def detect_install_method() -> tuple[str, Optional[Path]]:
+    """Return `(method, repo_root)` where method is `'git'`, `'uv_tool'`, or `'pip'`."""
+    git_root = _find_git_root()
+    if git_root is not None and shutil.which("git"):
+        return "git", git_root
+
+    exe_parts = [p.lower() for p in Path(sys.executable).resolve().parts]
+    if "uv" in exe_parts and "tools" in exe_parts and shutil.which("uv"):
+        return "uv_tool", None
+
+    return "pip", None
+
+
+def get_installed_commit(method: Optional[str] = None, repo_root: Optional[Path] = None) -> Optional[str]:
+    """Return the installed full commit SHA if known (git HEAD or PEP 610 direct_url.json)."""
+    if method is None:
+        method, repo_root = detect_install_method()
+
+    if method == "git" and repo_root is not None:
+        try:
+            res = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if res.returncode == 0:
+                return res.stdout.strip() or None
+        except Exception:
+            pass
+
+    try:
+        dist = importlib.metadata.distribution("tunedeck")
+        raw = dist.read_text("direct_url.json")
+        if raw:
+            info = json.loads(raw)
+            vcs = info.get("vcs_info") or {}
+            commit_id = vcs.get("commit_id")
+            if isinstance(commit_id, str) and commit_id:
+                return commit_id
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_latest_github_commit(timeout: float = 5.0) -> tuple[Optional[str], Optional[str]]:
+    """Fetch `(sha, summary)` of `main` HEAD from GitHub API."""
+    req = urllib.request.Request(
+        GITHUB_COMMITS_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "TuneDeck-Updater",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        sha = data.get("sha")
+        msg = ((data.get("commit") or {}).get("message") or "").splitlines()[0]
+        return (sha if isinstance(sha, str) else None), (msg or None)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None, None
+
+
+def check_for_updates(timeout: float = 5.0) -> UpdateStatus:
+    """Check whether TuneDeck has upstream updates on `main`."""
+    method, repo_root = detect_install_method()
+    version = _package_version()
+    current_commit = get_installed_commit(method, repo_root)
+
+    if method == "git" and repo_root is not None:
+        try:
+            fetch = subprocess.run(
+                ["git", "-C", str(repo_root), "fetch", "origin", "--quiet"],
+                capture_output=True,
+                text=True,
+                timeout=max(5.0, timeout),
+            )
+            if fetch.returncode != 0:
+                err = (fetch.stderr or fetch.stdout or "git fetch failed").strip()
+                return UpdateStatus(
+                    ok=False,
+                    available=False,
+                    method=method,
+                    current_version=version,
+                    current_commit=current_commit,
+                    message=f"Could not check remote updates: {err}",
+                )
+
+            upstream = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-parse", "@{u}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            target_ref = "@{u}" if upstream.returncode == 0 else "origin/main"
+            latest_res = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-parse", target_ref],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            latest_sha = latest_res.stdout.strip() if latest_res.returncode == 0 else None
+
+            count_res = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{target_ref}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            behind = int(count_res.stdout.strip()) if count_res.returncode == 0 and count_res.stdout.strip().isdigit() else 0
+
+            if behind > 0:
+                short_cur = (current_commit or "")[:7]
+                short_lat = (latest_sha or "")[:7]
+                return UpdateStatus(
+                    ok=True,
+                    available=True,
+                    method=method,
+                    current_version=version,
+                    current_commit=current_commit,
+                    latest_commit=latest_sha,
+                    commits_behind=behind,
+                    message=f"Update available: {behind} commit(s) behind ({short_cur} -> {short_lat}).",
+                )
+            return UpdateStatus(
+                ok=True,
+                available=False,
+                method=method,
+                current_version=version,
+                current_commit=current_commit,
+                latest_commit=latest_sha,
+                commits_behind=0,
+                message=f"TuneDeck is up to date ({version}, {(current_commit or 'HEAD')[:7]}).",
+            )
+        except Exception as exc:
+            return UpdateStatus(
+                ok=False,
+                available=False,
+                method=method,
+                current_version=version,
+                current_commit=current_commit,
+                message=f"Update check failed: {exc}",
+            )
+
+    latest_sha, commit_msg = _fetch_latest_github_commit(timeout=timeout)
+    if not latest_sha:
+        return UpdateStatus(
+            ok=False,
+            available=False,
+            method=method,
+            current_version=version,
+            current_commit=current_commit,
+            message="Could not reach GitHub to check for updates.",
+        )
+
+    if current_commit and current_commit == latest_sha:
+        return UpdateStatus(
+            ok=True,
+            available=False,
+            method=method,
+            current_version=version,
+            current_commit=current_commit,
+            latest_commit=latest_sha,
+            message=f"TuneDeck is up to date ({version}, {latest_sha[:7]}).",
+        )
+
+    short_lat = latest_sha[:7]
+    if current_commit:
+        msg = f"Update available ({current_commit[:7]} -> {short_lat})"
+    else:
+        msg = f"Latest on main: {short_lat}"
+    if commit_msg:
+        msg = f"{msg}: {commit_msg}"
+    return UpdateStatus(
+        ok=True,
+        available=True,
+        method=method,
+        current_version=version,
+        current_commit=current_commit,
+        latest_commit=latest_sha,
+        commits_behind=1 if current_commit else 0,
+        message=msg,
+    )
+
+
+def _systemd_daemon_active() -> bool:
+    if not sys.platform.startswith("linux") or not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "is-active", "tunedeck-sidebar.service"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return res.returncode == 0 and res.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
+def _stop_running_daemon() -> bool:
+    """Stop running `tunedeck-sidebar` IPC daemon so Windows/POSIX upgrades don't hit locked files."""
+    try:
+        from tunedeck_gui.sidebar_main import get_ipc_socket_path, send_ipc_command
+
+        sock_path = get_ipc_socket_path()
+        if not sock_path.exists():
+            return False
+        if send_ipc_command("quit", sock_path):
+            deadline = time.monotonic() + 2.0
+            while sock_path.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.25)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _restart_daemon() -> bool:
+    if _systemd_daemon_active():
+        try:
+            res = subprocess.run(
+                ["systemctl", "--user", "restart", "tunedeck-sidebar.service"],
+                capture_output=True,
+                timeout=8,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception:
+            pass
+
+    exe = shutil.which("tunedeck-sidebar")
+    if not exe:
+        scripts_dir = Path(sys.executable).resolve().parent
+        cand = scripts_dir / ("tunedeck-sidebar.exe" if sys.platform.startswith("win") else "tunedeck-sidebar")
+        if cand.exists():
+            exe = str(cand)
+    if not exe:
+        return False
+
+    try:
+        popen_kwargs: dict = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+        }
+        if sys.platform.startswith("win"):
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            popen_kwargs["creationflags"] = flags
+        else:
+            popen_kwargs["start_new_session"] = True
+        subprocess.Popen([exe, "--daemon"], **popen_kwargs)
+        return True
+    except Exception:
+        return False
+
+
+def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> UpdateResult:
+    """Check for and install the latest TuneDeck revision from GitHub `main`."""
+    if check_only:
+        status = check_for_updates()
+        return UpdateResult(
+            ok=status.ok,
+            updated=False,
+            method=status.method,
+            message=status.message,
+        )
+
+    method, repo_root = detect_install_method()
+    was_running = False
+    if restart_daemon:
+        was_running = _stop_running_daemon()
+
+    try:
+        if method == "git" and repo_root is not None:
+            dirty = subprocess.run(
+                ["git", "-C", str(repo_root), "status", "--porcelain"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if dirty.returncode == 0 and dirty.stdout.strip():
+                return UpdateResult(
+                    ok=False,
+                    updated=False,
+                    method=method,
+                    message="Local uncommitted changes detected in git repo; commit or stash them before updating.",
+                )
+
+            before = get_installed_commit(method, repo_root)
+            pull = subprocess.run(
+                ["git", "-C", str(repo_root), "pull", "--ff-only"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if pull.returncode != 0:
+                err = (pull.stderr or pull.stdout or "git pull failed").strip()
+                return UpdateResult(ok=False, updated=False, method=method, message=f"git pull failed: {err}")
+
+            after = get_installed_commit(method, repo_root)
+            if shutil.which("uv") and (repo_root / "uv.lock").exists():
+                sync = subprocess.run(["uv", "sync"], cwd=str(repo_root), capture_output=True, text=True, timeout=180)
+                if sync.returncode != 0:
+                    err = (sync.stderr or sync.stdout or "uv sync failed").strip()
+                    return UpdateResult(ok=False, updated=False, method=method, message=f"uv sync failed: {err}")
+            else:
+                pip_res = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-e", str(repo_root), "--no-build-isolation"],
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                if pip_res.returncode != 0:
+                    err = (pip_res.stderr or pip_res.stdout or "pip install failed").strip()
+                    return UpdateResult(ok=False, updated=False, method=method, message=f"pip update failed: {err}")
+
+            changed = before != after
+            msg = (
+                f"Updated git checkout ({(before or '')[:7]} -> {(after or '')[:7]})."
+                if changed
+                else "TuneDeck git checkout is already up to date."
+            )
+            restarted = _restart_daemon() if (restart_daemon and was_running) else False
+            return UpdateResult(ok=True, updated=changed, method=method, message=msg, restarted_daemon=restarted)
+
+        if method == "uv_tool":
+            res = subprocess.run(
+                ["uv", "tool", "install", "--force", GIT_INSTALL_SPEC],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if res.returncode != 0:
+                err = (res.stderr or res.stdout or "uv tool install failed").strip()
+                return UpdateResult(ok=False, updated=False, method=method, message=f"uv tool update failed: {err}")
+            restarted = _restart_daemon() if (restart_daemon and was_running) else False
+            return UpdateResult(
+                ok=True,
+                updated=True,
+                method=method,
+                message="Updated TuneDeck via uv tool from GitHub main.",
+                restarted_daemon=restarted,
+            )
+
+        res = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade", GIT_INSTALL_SPEC],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "pip install --upgrade failed").strip()
+            return UpdateResult(ok=False, updated=False, method=method, message=f"pip update failed: {err}")
+        restarted = _restart_daemon() if (restart_daemon and was_running) else False
+        return UpdateResult(
+            ok=True,
+            updated=True,
+            method=method,
+            message="Updated TuneDeck via pip from GitHub main.",
+            restarted_daemon=restarted,
+        )
+    except Exception as exc:
+        if restart_daemon and was_running:
+            _restart_daemon()
+        return UpdateResult(ok=False, updated=False, method=method, message=f"Update failed: {exc}")
+
+
+def run_update_cli(args: list[str]) -> int:
+    """CLI handler for `tunedeck update [--check] [--no-restart]`."""
+    from rich.console import Console
+
+    console = Console()
+    check_only = "--check" in args
+    restart = "--no-restart" not in args
+
+    if check_only:
+        console.print("[dim]Checking for TuneDeck updates...[/]")
+        res = run_update(check_only=True, restart_daemon=False)
+    else:
+        console.print("[bold #FF6600]Updating TuneDeck...[/]")
+        res = run_update(check_only=False, restart_daemon=restart)
+
+    if res.ok:
+        console.print(f"[green]✓[/] {res.message}")
+        if res.restarted_daemon:
+            console.print("[dim]Restarted Quick Deck daemon.[/]")
+        return 0
+    console.print(f"[red]✗[/] {res.message}")
+    return 1

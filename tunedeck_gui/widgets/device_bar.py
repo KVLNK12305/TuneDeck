@@ -41,6 +41,7 @@ class DeviceBarWidget(QWidget):
     theme_sync_toggled = Signal(bool)
     deck_requested = Signal()
     command_palette_requested = Signal()
+    update_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -121,6 +122,14 @@ class DeviceBarWidget(QWidget):
         self.cmd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cmd_btn.clicked.connect(self.command_palette_requested.emit)
         layout.addWidget(self.cmd_btn)
+
+        # Check for Updates pill
+        self.update_btn = QPushButton("Update")
+        self.update_btn.setObjectName("subtlePill")
+        self.update_btn.setToolTip("Check for and install TuneDeck updates")
+        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_btn.clicked.connect(self.update_requested.emit)
+        layout.addWidget(self.update_btn)
 
         # Quick Deck trigger button
         self.deck_btn = QPushButton("Quick Deck")
