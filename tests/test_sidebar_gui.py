@@ -292,3 +292,52 @@ def test_sidebar_studio_ipc_and_theme_sync(qapp, tmp_path, monkeypatch):
         srv.close()
         win.close()
         bridge.shutdown()
+
+
+def test_linux_display_platform_selection(monkeypatch):
+    """Hyprland prefers native Wayland; other Linux desktops prefer X11/XWayland when xcb-cursor exists."""
+    import ctypes.util
+    import tunedeck_gui.app as app_mod
+
+    monkeypatch.setattr(app_mod.sys, "platform", "linux")
+
+    # 1. Hyprland Wayland -> native wayland
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(ctypes.util, "find_library", lambda _name: "libxcb-cursor.so.0")
+    assert app_mod.check_linux_display_libs(prefer_wayland=True) is None
+    assert app_mod.os.environ["QT_QPA_PLATFORM"] == "wayland"
+
+    # 2. Non-Hyprland Linux with DISPLAY + xcb-cursor -> keep xcb (QT_QPA_PLATFORM unset)
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    assert app_mod.check_linux_display_libs(prefer_wayland=False) is None
+    assert "QT_QPA_PLATFORM" not in app_mod.os.environ
+
+    # 3. Non-Hyprland pure Wayland (no xcb-cursor) -> fallback to wayland
+    monkeypatch.setattr(ctypes.util, "find_library", lambda _name: None)
+    assert app_mod.check_linux_display_libs(prefer_wayland=False) is None
+    assert app_mod.os.environ["QT_QPA_PLATFORM"] == "wayland"
+
+
+def test_sidebar_non_hyprland_wayland_uses_window_flag_and_no_fade(qapp, tmp_path, monkeypatch):
+    """On non-Hyprland Wayland, SidebarWindow uses Qt.Window (not Tool) and disables opacity anims."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "wayland"))
+
+    lua_path = tmp_path / "init.lua"
+    ensure_default_lua_config(lua_path)
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
+    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=lua_path), daemon_mode=False)
+    try:
+        flags = win.windowFlags()
+        assert (flags & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window
+        assert win._animations_enabled() is False
+    finally:
+        win.close()
+        bridge.shutdown()

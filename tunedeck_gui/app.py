@@ -2,6 +2,7 @@
 Application bootstrap and runner for TuneDeck GUI.
 """
 
+import ctypes.util
 import os
 import sys
 from typing import Optional
@@ -24,6 +25,42 @@ from .theme import (
 )
 from .bridge import GuiControllerBridge
 from .windows.main_window import MainWindow, create_app_icon
+
+
+def check_linux_display_libs(*, prefer_wayland: bool = False) -> Optional[str]:
+    """Return a hint if Qt can't open a window on Linux/BSD, instead of letting Qt abort.
+
+    When `prefer_wayland` is True (e.g. Hyprland where compositor windowrules position
+    the deck), native Wayland is chosen first. Otherwise X11/XWayland (`xcb`) is used
+    when `libxcb-cursor` is available so frameless floating decks can position themselves.
+    """
+    if not sys.platform.startswith(("linux", "freebsd", "openbsd", "netbsd")):
+        return None
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return None
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return (
+            "TuneDeck GUI needs a graphical desktop session, and none was found "
+            "(no DISPLAY or WAYLAND_DISPLAY, e.g. over SSH).\n"
+            "Use the terminal UI instead:  tunedeck"
+        )
+    if prefer_wayland and os.environ.get("WAYLAND_DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "wayland"
+        return None
+    if ctypes.util.find_library("xcb-cursor") and os.environ.get("DISPLAY"):
+        return None
+    if os.environ.get("WAYLAND_DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "wayland"
+        return None
+    return (
+        "TuneDeck GUI can't open a window: the system library libxcb-cursor is missing "
+        "(required by Qt 6.5+ on X11).\n"
+        "Install it, then run tunedeck-gui again:\n"
+        "  Ubuntu/Debian:  sudo apt install libxcb-cursor0\n"
+        "  Fedora:         sudo dnf install xcb-util-cursor\n"
+        "  Arch:           sudo pacman -S xcb-util-cursor\n"
+        "Or use the terminal UI instead:  tunedeck"
+    )
 
 
 def _dark_palette() -> QPalette:

@@ -26,7 +26,7 @@ from typing import Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .app import create_application
+from .app import check_linux_display_libs, create_application
 from .bridge import GuiControllerBridge
 from .windows.sidebar_window import SidebarWindow
 
@@ -149,6 +149,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--replace", action="store_true", default=False, help="Replace any existing deck daemon")
     parser.add_argument("--no-tray", action="store_true", default=False, help="Exit when closed instead of staying in system tray")
     parser.add_argument("--setup", action="store_true", default=False, help="Configure shortcuts, autostart, and activate SideDeck")
+    parser.add_argument("--update", action="store_true", default=False, help="Check for and install TuneDeck updates")
     return parser.parse_args(argv)
 
 
@@ -158,6 +159,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         from jblpc.setup_cmd import run_setup
         setup_args = ["--sim"] if args.sim else []
         return run_setup(setup_args)
+    if args.update:
+        from jblpc.updater import run_update_cli
+        return run_update_cli([])
     sock_path = get_ipc_socket_path()
 
     for flag, cmd in (
@@ -188,8 +192,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     elif send_ipc_command("show", sock_path):
         return 0
 
-    if not sys.platform.startswith(("win", "darwin")) and os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
-        os.environ["QT_QPA_PLATFORM"] = "wayland"
+    hint = check_linux_display_libs(
+        prefer_wayland=bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")),
+    )
+    if hint:
+        print(hint, file=sys.stderr)
+        return 1
 
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, signal.SIG_IGN)

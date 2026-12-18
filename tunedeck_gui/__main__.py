@@ -84,8 +84,10 @@ def _check_linux_display_libs() -> Optional[str]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    from .app import check_linux_display_libs
+
     args = parse_args(argv)
-    hint = _check_linux_display_libs()
+    hint = check_linux_display_libs(prefer_wayland=False)
     if hint:
         print(hint, file=sys.stderr)
         return 1

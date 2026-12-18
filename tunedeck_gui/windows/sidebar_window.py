@@ -236,10 +236,16 @@ class SidebarWindow(QMainWindow):
 
         self.setObjectName("tunedeck-sidebar")
         self.setWindowTitle("TuneDeck Sidebar")
+        # Non-Hyprland Wayland compositors (e.g. GNOME Mutter) often ignore or hide
+        # unparented Qt.Tool windows; use Qt.Window there and Qt.Tool elsewhere.
+        is_non_hyprland_wayland = (
+            QGuiApplication.platformName() == "wayland" and not self._is_hyprland_wayland()
+        )
+        base_flag = Qt.WindowType.Window if is_non_hyprland_wayland else Qt.WindowType.Tool
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
+            | base_flag
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
@@ -502,8 +508,9 @@ class SidebarWindow(QMainWindow):
 
     @staticmethod
     def _animations_enabled() -> bool:
-        # Headless offscreen tests expect synchronous show/hide visibility state.
-        return QGuiApplication.platformName() != "offscreen"
+        # Headless offscreen tests expect synchronous show/hide visibility state,
+        # and Wayland does not support client-side windowOpacity / move animations.
+        return QGuiApplication.platformName() not in ("offscreen", "wayland")
 
     @staticmethod
     def _is_hyprland_wayland() -> bool:
@@ -701,6 +708,7 @@ class SidebarWindow(QMainWindow):
         )
         menu.addAction(get_qicon("lua", 18, self.palette.text_primary), "Edit init.lua", self._open_lua_config)
         menu.addAction(get_qicon("refresh", 18, self.palette.text_primary), "Reload Lua", self.reload_lua)
+        menu.addAction(get_qicon("refresh", 18, self.palette.accent), "Check for Updates…", self._check_and_install_update)
         menu.addSeparator()
         menu.addAction(get_qicon("power", 18, self.palette.error), "Quit TuneDeck", self._quit_app)
 
@@ -1234,6 +1242,7 @@ QLineEdit:focus {{
             CommandItem("studio_eq", "Open Full 10-Band Studio", "App", icon="sliders", callback=lambda: self._open_full_gui(tab="eq")),
             CommandItem("studio_health", "Open Battery Health", "App", icon="health", callback=lambda: self._open_full_gui(tab="health")),
             CommandItem("reload_lua", "Reload init.lua & Theme", "Config", icon="refresh", callback=self.reload_lua),
+            CommandItem("check_update", "Check & Install TuneDeck Update", "App", icon="refresh", callback=self._check_and_install_update),
         ])
         dlg = CommandPaletteDialog(items, self.palette, parent=self)
         dlg.exec()
@@ -1245,6 +1254,49 @@ QLineEdit:focus {{
         self.lua_snapshot = self.lua.reload()
         self._apply_lua_and_theme()
         self._append_log("Reloaded init.lua & Caelestia palette")
+
+    def _check_and_install_update(self) -> None:
+        """Check GitHub/origin for TuneDeck updates in a worker thread and offer 1-click upgrade."""
+        import threading
+        from PySide6.QtWidgets import QMessageBox
+        from jblpc.updater import check_for_updates, run_update
+
+        self._show_toast("Updates", "Checking for TuneDeck updates…")
+
+        def _worker():
+            status = check_for_updates(timeout=6.0)
+            QTimer.singleShot(0, self, lambda s=status: _on_checked(s))
+
+        def _on_checked(status):
+            if not status.ok:
+                self._show_toast("Updates", status.message)
+                return
+            if not status.available:
+                self._show_toast("Up to Date", status.message)
+                return
+            ans = QMessageBox.question(
+                self,
+                "TuneDeck Update Available",
+                f"{status.message}\n\nInstall update and restart Quick Deck now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            self._show_toast("Updating", "Installing latest TuneDeck…")
+
+            def _apply():
+                res = run_update(check_only=False, restart_daemon=True)
+                QTimer.singleShot(0, self, lambda r=res: _on_applied(r))
+
+            threading.Thread(target=_apply, daemon=True).start()
+
+        def _on_applied(res):
+            self._show_toast("Update Complete" if res.ok else "Update Failed", res.message)
+            if res.ok and res.restarted_daemon:
+                self._quit_app()
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _device_dict(self, state: HeadsetState) -> dict:
         return {
