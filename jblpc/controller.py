@@ -358,18 +358,19 @@ class HeadsetController:
             return False
 
         if not self._connection:
-            channel = self.state.profile.rfcomm_channel
-            try:
-                sdp_ch = discover_race_rfcomm_channel(self.state.bt_address)
-                if sdp_ch is not None and sdp_ch != channel:
-                    channel = sdp_ch
-                    self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {channel}")
-            except Exception:
-                pass
             self._connection = BluetoothConnection(
                 self.state.bt_address,
-                channel=channel,
+                channel=self.state.profile.rfcomm_channel,
             )
+
+        if not self._connection.connected:
+            try:
+                sdp_ch = discover_race_rfcomm_channel(self.state.bt_address)
+                if sdp_ch is not None and sdp_ch != self._connection.channel:
+                    self._connection.channel = sdp_ch
+                    self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {sdp_ch}")
+            except Exception:
+                pass
 
         success = self._connection.connect()
         if success:
@@ -896,6 +897,8 @@ class HeadsetController:
             "eq_type": self.state.profile.eq_type.value,
             "firmware": self.state.firmware_version,
             "address": self.state.bt_address,
+            "protocol_verified": self.state.protocol_verified,
+            "protocol_warning": self.state.protocol_warning,
         }
 
     # ─── Device Discovery ────────────────────────────────────────────────

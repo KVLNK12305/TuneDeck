@@ -105,6 +105,8 @@ def cmd_status(controller: HeadsetController, json_output: bool = False) -> int:
 
     if status.get("simulating"):
         table.add_row("Mode", "[yellow]Simulation[/]")
+    if status.get("protocol_warning"):
+        table.add_row("Protocol", f"[yellow]⚠ {status['protocol_warning']}[/]")
 
     console.print(table)
     return 0
@@ -153,6 +155,8 @@ def cmd_anc(controller: HeadsetController) -> int:
         console.print(f"[red]✗ Error:[/] {controller.last_error or 'Failed to enable ANC'}")
         return 1
     console.print("[green]✓[/] ANC [bold]enabled[/]")
+    if controller.state.protocol_warning:
+        console.print(f"[yellow]⚠ {controller.state.protocol_warning}[/]")
     return 0
 
 
@@ -169,6 +173,8 @@ def cmd_ambient(controller: HeadsetController) -> int:
         console.print(f"[red]✗ Error:[/] {controller.last_error or 'Failed to enable Ambient Aware'}")
         return 1
     console.print("[green]✓[/] Ambient Aware [bold]enabled[/]")
+    if controller.state.protocol_warning:
+        console.print(f"[yellow]⚠ {controller.state.protocol_warning}[/]")
     return 0
 
 
@@ -185,6 +191,8 @@ def cmd_talkthru(controller: HeadsetController) -> int:
         console.print(f"[red]✗ Error:[/] {controller.last_error or 'Failed to enable TalkThru'}")
         return 1
     console.print("[green]✓[/] TalkThru [bold]enabled[/]")
+    if controller.state.protocol_warning:
+        console.print(f"[yellow]⚠ {controller.state.protocol_warning}[/]")
     return 0
 
 
@@ -201,6 +209,8 @@ def cmd_noiseoff(controller: HeadsetController) -> int:
         console.print(f"[red]✗ Error:[/] {controller.last_error or 'Failed to disable noise control'}")
         return 1
     console.print("[green]✓[/] Noise control [bold]disabled[/]")
+    if controller.state.protocol_warning:
+        console.print(f"[yellow]⚠ {controller.state.protocol_warning}[/]")
     return 0
 
 

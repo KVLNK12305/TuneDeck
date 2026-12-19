@@ -1500,6 +1500,8 @@ QLineEdit:focus {{
             self._run_lua_hook("on_connect", {"device": self._device_dict(state)})
             if self.lua_snapshot.sidebar.auto_show and not self.isVisible():
                 self.show_sidebar()
+            if getattr(state, "protocol_warning", ""):
+                self._show_toast("Protocol Warning", state.protocol_warning)
         elif not state.connected and self._was_connected:
             self._was_connected = False
             self._run_lua_hook("on_disconnect", {"device": self._device_dict(state)})
