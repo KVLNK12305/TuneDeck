@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a bug in TuneDeck (protocol, controller, or hardware behavior)
+title: "[Bug]: "
+labels: ["type: bug", "status: needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check existing issues before opening a new one.
+        Include your **JBL device model** and whether `TUNEDECK_EXPERIMENTAL=1` is enabled.
+  - type: input
+    id: device
+    attributes:
+      label: JBL Device Model & Firmware
+      placeholder: "e.g., JBL Tour One M2 / v3.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - area: controller (HeadsetController API)
+        - area: protocol (Airoha RACE / RFCOMM wire layer)
+        - Other / Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Output
+      description: Paste any relevant terminal output or wire logs.
+      render: shell
