@@ -23,6 +23,8 @@ from .protocol import (
     EQ_PRESET_NAMES,
     load_config,
     find_jbl_devices,
+    inspect_bluetooth_services,
+    probe_rfcomm_channels,
     is_valid_mac,
 )
 from .models import list_supported_models
@@ -257,9 +259,9 @@ def cmd_scan(controller: HeadsetController) -> int:
     return 0
 
 
-def cmd_diagnose(controller: HeadsetController) -> int:
+def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
     """Run diagnostics on paired Bluetooth devices and export a device profile report."""
-    console.print("[bold #FF6600]🔬 Running JBLPc Device Diagnostics...[/]")
+    console.print("[bold #FF6600]🔬 Running TuneDeck Device Diagnostics...[/]")
     devices = find_jbl_devices()
     if not devices:
         console.print("[yellow]No paired JBL devices found.[/]")
@@ -270,14 +272,51 @@ def cmd_diagnose(controller: HeadsetController) -> int:
     for dev in devices:
         addr = dev["address"]
         name = dev["name"]
-        console.print(f"  • [bold white]{name}[/] ({addr})")
+        conn_tag = "[green]connected[/]" if dev.get("connected") else "[dim]paired[/]"
+        console.print(f"  • [bold white]{name}[/] ({addr}) [{conn_tag}]")
 
     target = devices[0]
+    services = inspect_bluetooth_services(target["address"])
+    if services.get("race_channel"):
+        console.print(f"  [cyan]SDP Airoha RACE channel:[/] {services['race_channel']}")
+    elif services.get("uuids"):
+        console.print(f"  [dim]Advertised Bluetooth UUIDs: {len(services['uuids'])}[/]")
+
+    probe_results: list[dict] = []
+    if probe:
+        console.print("\n[bold #FF6600]🔎 Probing RFCOMM channels (this takes ~10-15s)...[/]")
+        probe_results = probe_rfcomm_channels(target["address"])
+        race_hits = [r for r in probe_results if r.get("race_responded")]
+        raw_hits = [r for r in probe_results if r.get("status") == "open" and (r.get("unsolicited_hex") or r.get("race_probe_hex")) and not r.get("race_responded")]
+        open_silent = [r for r in probe_results if r.get("status") == "open" and not r.get("unsolicited_hex") and not r.get("race_probe_hex")]
+
+        for r in probe_results:
+            if r.get("status") == "open":
+                tag = "[green]RACE OK[/]" if r.get("race_responded") else "[yellow]OPEN[/]"
+                rx = r.get("race_probe_hex") or r.get("unsolicited_hex") or "(0 bytes)"
+                console.print(f"  • ch {r['channel']:>2}: {tag} — rx: [dim]{rx}[/]")
+
+        if race_hits:
+            ch_list = ", ".join(str(r["channel"]) for r in race_hits)
+            console.print(f"\n[green]✓ Airoha RACE responded on RFCOMM channel(s): {ch_list}[/]")
+        elif raw_hits:
+            console.print("\n[yellow]⚠ Device replied with non-RACE protocol bytes (likely newer JBL/Qualcomm/BES protocol, not Airoha RACE).[/]")
+        elif open_silent:
+            console.print("\n[yellow]⚠ RFCOMM channel(s) opened but returned 0 bytes — this model may require BLE GATT or a different handshake opcode.[/]")
+        else:
+            console.print("\n[yellow]⚠ No scanned RFCOMM channels accepted a connection (device may be disconnected or BLE-only).[/]")
+    else:
+        console.print("[dim]Tip: run 'tunedeck cli diagnose --probe' while headphones/earbuds are connected to scan RFCOMM channels & capture raw responses.[/]")
+
     dump_data = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "platform": sys.platform,
         "device_name": target["name"],
         "bluetooth_address": target["address"],
+        "connected": bool(target.get("connected")),
         "detected_profile": controller.state.profile.model_id,
+        "bluetooth_services": services,
+        "rfcomm_probe": probe_results,
         "diagnostics_status": "READY_FOR_COMMUNITY_SUBMISSION",
     }
     dump_file = Path("jbl_device_diagnostic.json")
@@ -285,7 +324,7 @@ def cmd_diagnose(controller: HeadsetController) -> int:
         with open(dump_file, "w", encoding="utf-8") as f:
             json.dump(dump_data, f, indent=2)
         console.print(f"\n[green]✓ Diagnostic dump exported to:[/] [bold]{dump_file}[/]")
-        console.print("[dim]You can share this JSON file on GitHub to contribute support for this model.[/]")
+        console.print("[dim]Share this JSON file on GitHub so we can add exact channel/protocol support for your model.[/]")
         return 0
     except OSError as e:
         console.print(f"[red]Error saving dump:[/] {e}")
@@ -640,7 +679,7 @@ def cmd_help():
         ("battery", "Check battery level (Single or Left/Right/Case)"),
         ("poweroff", "Power off headset remotely"),
         ("scan", "Scan for paired JBL devices"),
-        ("diagnose", "Run diagnostics & export report for unsupported model"),
+        ("diagnose", "Run diagnostics (--probe scans RFCOMM channels & protocol)"),
     ]
     for name, desc in commands:
         table.add_row(name, desc)
@@ -669,6 +708,10 @@ def run_cli(args: list[str]) -> int:
         # Check for json flag
         json_output = "--json" in args
         args = [a for a in args if a != "--json"]
+
+        # Check for probe flag (for `diagnose --probe`)
+        probe = "--probe" in args
+        args = [a for a in args if a != "--probe"]
 
         # Check for interval flag
         interval = 0.0
@@ -761,7 +804,7 @@ def run_cli(args: list[str]) -> int:
             elif command == "scan":
                 return cmd_scan(controller)
             elif command == "diagnose":
-                return cmd_diagnose(controller)
+                return cmd_diagnose(controller, probe=probe)
             else:
                 console.print(f"[red]✗ Error:[/] Unknown command '{command}'. Run 'tunedeck cli help' for available commands.")
                 return 1

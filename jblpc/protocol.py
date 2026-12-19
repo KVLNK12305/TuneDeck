@@ -336,6 +336,8 @@ class BluetoothConnection:
         # Guards _sock and _buffer against concurrent poll/command threads.
         self._io_lock = threading.RLock()
         self.last_error: Optional[str] = None
+        self.rx_frame_count: int = 0
+        self.unparsed_bytes_sample: bytes = b""
 
     @property
     def connected(self) -> bool:
@@ -372,6 +374,8 @@ class BluetoothConnection:
                 sock.connect((self.address, self.channel))
                 self._sock = sock
                 self._buffer = b""
+                self.rx_frame_count = 0
+                self.unparsed_bytes_sample = b""
                 return True
             except PermissionError as e:
                 self._sock = None
@@ -450,7 +454,13 @@ class BluetoothConnection:
                     self.disconnect()
                     break
 
+                prev_buf = self._buffer
                 parsed, self._buffer = parse_frames(self._buffer)
+                if parsed:
+                    self.rx_frame_count += len(parsed)
+                elif prev_buf and len(self._buffer) < len(prev_buf) and not self.unparsed_bytes_sample:
+                    # Capture non-RACE bytes discarded by parse_frames for protocol diagnostics.
+                    self.unparsed_bytes_sample = prev_buf[:64]
                 frames.extend(parsed)
 
                 if frames:
@@ -1043,4 +1053,203 @@ def get_system_battery_level(address: str) -> Optional[int]:
         pass
 
     return None
+
+
+def _parse_sdptool_services(sdp_stdout: str) -> list[dict]:
+    """Parse `sdptool browse` output into `{name, uuids, channel}` records."""
+    services: list[dict] = []
+    cur: Optional[dict] = None
+    for raw_line in (sdp_stdout or "").splitlines():
+        line = raw_line.strip()
+        if line.startswith("Service Name:"):
+            if cur:
+                services.append(cur)
+            cur = {"name": line.split(":", 1)[1].strip(), "uuids": [], "channel": None}
+        elif cur is not None:
+            m_chan = re.match(r"Channel:\s*(\d+)", line)
+            if m_chan:
+                cur["channel"] = int(m_chan.group(1))
+            elif "0x" in line or re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}", line):
+                cur["uuids"].append(line)
+    if cur:
+        services.append(cur)
+    return services
+
+
+def discover_race_rfcomm_channel(address: str, timeout: float = 5.0) -> Optional[int]:
+    """Discover the Airoha RACE RFCOMM channel via SDP (`sdptool browse`) on Linux."""
+    if not address or not sys.platform.startswith("linux") or not shutil.which("sdptool"):
+        return None
+    try:
+        res = subprocess.run(
+            ["sdptool", "browse", address],
+            capture_output=True,
+            timeout=timeout,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if res.returncode != 0 or not res.stdout:
+            return None
+        for svc in _parse_sdptool_services(res.stdout):
+            uuids_blob = " ".join(svc.get("uuids") or []).lower()
+            name_low = (svc.get("name") or "").lower()
+            if (AIROHA_RACE_UUID in uuids_blob or "airoha" in name_low or "race" in name_low) and svc.get("channel"):
+                return int(svc["channel"])
+    except Exception:
+        pass
+    return None
+
+
+def inspect_bluetooth_services(address: str) -> dict:
+    """Collect OS Bluetooth UUIDs and SDP RFCOMM services for diagnostics."""
+    info: dict = {"uuids": [], "sdp_services": [], "race_channel": None}
+    if not address:
+        return info
+
+    if sys.platform.startswith("linux"):
+        try:
+            res = subprocess.run(
+                ["bluetoothctl", "info", address],
+                capture_output=True,
+                timeout=4,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if res.returncode == 0:
+                for line in res.stdout.splitlines():
+                    s = line.strip()
+                    if s.startswith("UUID:") or s.startswith("Modalias:"):
+                        info["uuids"].append(s)
+        except Exception:
+            pass
+
+        if shutil.which("sdptool"):
+            try:
+                res = subprocess.run(
+                    ["sdptool", "browse", address],
+                    capture_output=True,
+                    timeout=6,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if res.returncode == 0 and res.stdout:
+                    services = _parse_sdptool_services(res.stdout)
+                    info["sdp_services"] = services
+                    for svc in services:
+                        uuids_blob = " ".join(svc.get("uuids") or []).lower()
+                        name_low = (svc.get("name") or "").lower()
+                        if (AIROHA_RACE_UUID in uuids_blob or "airoha" in name_low or "race" in name_low) and svc.get("channel"):
+                            info["race_channel"] = int(svc["channel"])
+                            break
+            except Exception:
+                pass
+    elif sys.platform == "win32":
+        try:
+            clean_addr = address.replace(":", "").replace("-", "")
+            cmd = [
+                "powershell.exe", "-NoProfile", "-Command",
+                f"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
+                f"Where-Object {{ $_.InstanceId -like '*{clean_addr}*' }} | "
+                f"Select-Object FriendlyName, Status, InstanceId | ConvertTo-Json -Compress",
+            ]
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=5,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_win_no_window_flags(),
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                info["windows_pnp"] = json.loads(res.stdout.strip())
+        except Exception:
+            pass
+
+    return info
+
+
+DEFAULT_PROBE_CHANNELS = [21, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 20, 22]
+
+
+def probe_rfcomm_channels(
+    address: str,
+    channels: Optional[list[int]] = None,
+    timeout: float = 1.2,
+) -> list[dict]:
+    """Scan RFCOMM channels on `address`, draining greetings and testing Airoha RACE `OP_NOISE_GET`."""
+    unsupported = rfcomm_unsupported_reason()
+    if unsupported:
+        return [{"channel": None, "status": "unsupported", "error": unsupported}]
+
+    if not is_valid_mac(address):
+        return [{"channel": None, "status": "error", "error": f"Invalid MAC address: {address}"}]
+
+    scan_channels = channels or list(DEFAULT_PROBE_CHANNELS)
+    results: list[dict] = []
+    probe_req = build_request(OP_NOISE_GET, OP_NOISE_GET_PAYLOAD)
+
+    for ch in scan_channels:
+        entry: dict = {
+            "channel": ch,
+            "status": "unknown",
+            "unsolicited_hex": "",
+            "race_probe_hex": "",
+            "parsed_frames": [],
+            "race_responded": False,
+        }
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            sock.settimeout(timeout)
+            sock.connect((address, ch))
+            entry["status"] = "open"
+
+            # 1. Drain any unsolicited greeting bytes immediately after connect
+            sock.settimeout(0.35)
+            unsolicited = b""
+            try:
+                unsolicited = sock.recv(1024)
+            except (socket.timeout, OSError):
+                pass
+            if unsolicited:
+                entry["unsolicited_hex"] = unsolicited.hex(" ")
+
+            # 2. Send Airoha RACE OP_NOISE_GET and capture raw reply
+            sock.settimeout(timeout)
+            sock.sendall(probe_req)
+            reply = b""
+            try:
+                reply = sock.recv(1024)
+            except (socket.timeout, OSError):
+                pass
+            if reply:
+                entry["race_probe_hex"] = reply.hex(" ")
+
+            combined = unsolicited + reply
+            if combined:
+                frames, _ = parse_frames(combined)
+                entry["parsed_frames"] = [repr(f) for f in frames]
+                entry["race_responded"] = len(frames) > 0
+        except ConnectionRefusedError as e:
+            entry["status"] = "refused"
+            entry["error"] = str(e)
+        except (socket.timeout, TimeoutError) as e:
+            entry["status"] = "timeout"
+            entry["error"] = str(e)
+        except (OSError, socket.error) as e:
+            entry["status"] = "error"
+            entry["error"] = str(e)
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        results.append(entry)
+
+    return results
 

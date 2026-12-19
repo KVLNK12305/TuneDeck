@@ -219,3 +219,95 @@ class TestHardwareScope:
         assert ctrl.connect() is False
         assert "macOS" in ctrl.last_error and "--sim" in ctrl.last_error
         adapter_check.assert_not_called()
+
+
+class TestTune255NCAndProtocolDiagnostics:
+    """Tests for JBL Tune 255NC profile matching, SDP discovery, and protocol warnings."""
+
+    def test_tune_255nc_and_newer_tws_profiles_match(self):
+        from jblpc.models import DeviceCategory, BatteryScheme
+
+        p255 = match_device_profile("JBL TUNE 255NC")
+        assert p255.model_id == "tune_255nc"
+        assert p255.category == DeviceCategory.TWS
+        assert p255.battery_scheme == BatteryScheme.TWS_TRIO
+        assert p255.has_anc is True
+
+        p_beam2 = match_device_profile("JBL Tune Beam 2")
+        assert p_beam2.model_id == "tune_beam_2"
+
+        p_live3 = match_device_profile("JBL Live Beam 3")
+        assert p_live3.model_id == "live_beam_3"
+
+        p_unknown_tws = match_device_profile("JBL TUNE 299NC")
+        assert p_unknown_tws.model_id == "generic_jbl_tws"
+
+    def test_discover_race_rfcomm_channel_from_sdptool(self, monkeypatch):
+        import jblpc.protocol as proto
+
+        sample_sdp = (
+            "Service Name: Handsfree\n"
+            "Protocol Descriptor List:\n"
+            "  \"RFCOMM\" (0x0003)\n"
+            "    Channel: 2\n"
+            "Service Name: Airoha RACE\n"
+            "Service Class ID List:\n"
+            "  UUID 128: 5052494d-2dab-0341-6972-6f6861424c45\n"
+            "Protocol Descriptor List:\n"
+            "  \"RFCOMM\" (0x0003)\n"
+            "    Channel: 15\n"
+        )
+        monkeypatch.setattr(proto.sys, "platform", "linux")
+        monkeypatch.setattr(proto.shutil, "which", lambda cmd: "/usr/bin/sdptool" if cmd == "sdptool" else None)
+        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=sample_sdp)):
+            assert proto.discover_race_rfcomm_channel("AA:BB:CC:DD:EE:FF") == 15
+
+    @patch("jblpc.controller.check_device_connected", return_value=True)
+    @patch("jblpc.controller.check_device_paired", return_value=True)
+    @patch("jblpc.controller.check_bluetooth_adapter_powered")
+    @patch("jblpc.controller.find_jbl_devices", return_value=[])
+    @patch("jblpc.controller.get_active_jbl_device", return_value=None)
+    def test_unverified_protocol_warns_on_non_race_or_silent_socket(
+        self, _active, _find, _adapter, _paired, _connected, isolated_env
+    ):
+        import socket
+        from tests.conftest import FakeRFCOMMSocket, FakeBluetoothConnection
+
+        # Device stays connected and replies with non-RACE bytes once, then times out
+        class _NonRaceSocket(FakeRFCOMMSocket):
+            def recv(self, bufsize: int = 4096) -> bytes:
+                if self.response_queue:
+                    return self.response_queue.pop(0)
+                raise socket.timeout("timed out")
+
+        fake_sock = _NonRaceSocket(response_queue=[b"\xff\x00\x04\x01"])
+        conn = FakeBluetoothConnection("AA:BB:CC:DD:EE:FF", fake_socket=fake_sock)
+        ctrl = HeadsetController(bt_address="AA:BB:CC:DD:EE:FF", model_id="tune_255nc", connection=conn)
+        assert ctrl.connect() is True
+        assert ctrl.state.protocol_verified is False
+        assert "non-RACE bytes" in ctrl.state.protocol_warning
+        assert "ff 00 04 01" in ctrl.state.protocol_warning
+
+        # Clicking noise control with no RACE confirmation retains warning
+        assert ctrl.set_noise_mode(NoiseMode.ANC) is True
+        assert ctrl.state.protocol_verified is False
+        assert "diagnose --probe" in ctrl.state.protocol_warning
+
+    def test_cmd_diagnose_probe_exports_services_and_rfcomm_results(self, tmp_path, monkeypatch):
+        import json
+        from jblpc.cli import cmd_diagnose
+
+        monkeypatch.chdir(tmp_path)
+        ctrl = HeadsetController(simulate=True, model="tune_255nc")
+        with (
+            patch("jblpc.cli.find_jbl_devices", return_value=[{"address": "AA:BB:CC:DD:EE:FF", "name": "JBL TUNE 255NC", "connected": True}]),
+            patch("jblpc.cli.inspect_bluetooth_services", return_value={"uuids": ["UUID: Vendor specific"], "sdp_services": [], "race_channel": None}),
+            patch("jblpc.cli.probe_rfcomm_channels", return_value=[{"channel": 21, "status": "open", "unsolicited_hex": "", "race_probe_hex": "", "parsed_frames": [], "race_responded": False}]),
+        ):
+            assert cmd_diagnose(ctrl, probe=True) == 0
+
+        dump = json.loads((tmp_path / "jbl_device_diagnostic.json").read_text(encoding="utf-8"))
+        assert dump["device_name"] == "JBL TUNE 255NC"
+        assert dump["detected_profile"] == "tune_255nc"
+        assert dump["rfcomm_probe"][0]["channel"] == 21
+

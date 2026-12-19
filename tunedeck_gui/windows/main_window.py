@@ -440,9 +440,13 @@ class MainWindow(QMainWindow):
                 )
 
         mode_desc = "Simulated" if self.bridge.simulate else "Hardware"
-        self.status_bar.showMessage(
-            f"Device: {state.profile.display_name} · Mode: {mode_desc} · Noise: {state.noise_mode_name} · EQ: {state.eq_preset_name} · Theme: {self.palette.scheme_name}"
+        msg = (
+            f"Device: {state.profile.display_name} · Mode: {mode_desc} · "
+            f"Noise: {state.noise_mode_name} · EQ: {state.eq_preset_name} · Theme: {self.palette.scheme_name}"
         )
+        if getattr(state, "protocol_warning", ""):
+            msg = f"⚠ {state.protocol_warning}"
+        self.status_bar.showMessage(msg)
 
     def _on_health_updated(self, report):
         readings = []

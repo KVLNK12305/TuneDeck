@@ -35,6 +35,7 @@ from .protocol import (
     check_device_paired,
     check_bluetooth_adapter_powered,
     get_system_battery_level,
+    discover_race_rfcomm_channel,
     is_valid_mac,
     rfcomm_unsupported_reason,
 )
@@ -89,6 +90,8 @@ class HeadsetState:
     signal_strength: int = 0
     profile: DeviceProfile = field(default_factory=lambda: SUPPORTED_MODELS[0])
     partyboost_active: bool = False
+    protocol_verified: bool = False
+    protocol_warning: str = ""
 
     @property
     def battery_icon(self) -> str:
@@ -299,6 +302,8 @@ class HeadsetController:
             self.state.eq_bands = [0] * len(p.eq_band_frequencies)
             self.state.firmware_version = "2.4.6 (sim)"
             self.state.signal_strength = random.randint(75, 100)
+            self.state.protocol_verified = True
+            self.state.protocol_warning = ""
             self._add_log(f"✓ Connected to {p.display_name} (simulation)")
             self._notify()
             return True
@@ -353,15 +358,25 @@ class HeadsetController:
             return False
 
         if not self._connection:
+            channel = self.state.profile.rfcomm_channel
+            try:
+                sdp_ch = discover_race_rfcomm_channel(self.state.bt_address)
+                if sdp_ch is not None and sdp_ch != channel:
+                    channel = sdp_ch
+                    self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {channel}")
+            except Exception:
+                pass
             self._connection = BluetoothConnection(
                 self.state.bt_address,
-                channel=self.state.profile.rfcomm_channel
+                channel=channel,
             )
 
         success = self._connection.connect()
         if success:
             self.state.connected = True
-            self._add_log("✓ RFCOMM connection established")
+            self.state.protocol_verified = False
+            self.state.protocol_warning = ""
+            self._add_log(f"✓ RFCOMM connection established (ch {self._connection.channel})")
             # Update device profile dynamically from device broadcast name if available
             try:
                 for dev in find_jbl_devices():
@@ -383,6 +398,27 @@ class HeadsetController:
                 pass
             self._query_battery()
             self._query_noise_mode()
+
+            rx_count = getattr(self._connection, "rx_frame_count", 0)
+            if rx_count > 0:
+                self.state.protocol_verified = True
+                self.state.protocol_warning = ""
+            else:
+                unparsed = getattr(self._connection, "unparsed_bytes_sample", b"")
+                ch = getattr(self._connection, "channel", self.state.profile.rfcomm_channel)
+                if unparsed:
+                    hex_preview = unparsed[:16].hex(" ")
+                    warn = (
+                        f"Connected on RFCOMM ch {ch}, but device sent non-RACE bytes ({hex_preview}) — "
+                        f"this model likely uses a different protocol. Run: tunedeck cli diagnose --probe"
+                    )
+                else:
+                    warn = (
+                        f"Connected on RFCOMM ch {ch}, but device sent 0 Airoha RACE frames — "
+                        f"noise/EQ controls may not respond. Run: tunedeck cli diagnose --probe"
+                    )
+                self.state.protocol_warning = warn
+                self._add_log(f"⚠ {warn}")
         else:
             self.last_error = self._connection.last_error or f"Failed to connect to {self.state.bt_address} via RFCOMM."
             self._add_log(f"✗ {self.last_error}")
@@ -462,10 +498,21 @@ class HeadsetController:
                 self._add_log(f"🔇 Noise mode → {MODE_NAMES[mode]}")
 
                 frames = self._connection.receive(timeout=1.5)
+                if frames:
+                    self.state.protocol_verified = True
+                    self.state.protocol_warning = ""
                 for frame in frames:
                     if frame.noise_mode is not None:
                         self.state.noise_mode = frame.noise_mode
                         self._add_log(f"  ← Confirmed: {MODE_NAMES[frame.noise_mode]}")
+                if not frames and not self.state.protocol_verified:
+                    ch = getattr(self._connection, "channel", self.state.profile.rfcomm_channel)
+                    warn = (
+                        f"No RACE confirmation received on ch {ch} — {p.display_name} may use a "
+                        f"different channel/protocol. Run: tunedeck cli diagnose --probe"
+                    )
+                    self.state.protocol_warning = warn
+                    self._add_log(f"⚠ {warn}")
             else:
                 self.last_error = self._connection.last_error or "Failed to send noise command."
                 self._add_log(f"✗ {self.last_error}")
