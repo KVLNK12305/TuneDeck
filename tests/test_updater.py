@@ -40,7 +40,7 @@ def test_run_update_refuses_dirty_git_repo(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "_stop_running_daemon", lambda: False)
 
     def fake_run(cmd, **_kwargs):
-        if cmd[-2:] == ["status", "--porcelain"]:
+        if "--porcelain" in cmd:
             return subprocess.CompletedProcess(cmd, 0, stdout=" M jblpc/cli.py\n", stderr="")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -114,3 +114,35 @@ def test_run_update_restarts_daemon_when_update_fails(monkeypatch, tmp_path):
     res = updater.run_update(check_only=False, restart_daemon=True)
     assert res.ok is False
     assert restarted == [True]
+
+
+def test_run_update_ignores_untracked_files(monkeypatch, tmp_path):
+    """The Windows installer generates untracked assets/logo.ico; it must not block updates."""
+    monkeypatch.setattr(updater, "detect_install_method", lambda: ("git", tmp_path))
+    monkeypatch.setattr(updater, "_stop_running_daemon", lambda: False)
+    monkeypatch.setattr(updater, "get_installed_commit", lambda *a, **k: "abc1234")
+    monkeypatch.setattr(updater.shutil, "which", lambda cmd: None)
+    seen = []
+
+    def fake_run(cmd, **_kwargs):
+        seen.append(cmd)
+        if "--porcelain" in cmd:
+            assert "--untracked-files=no" in cmd
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(updater.subprocess, "run", fake_run)
+    res = updater.run_update(check_only=False, restart_daemon=False)
+    assert res.ok is True
+    assert any(c[-2:] == ["pull", "--ff-only"] for c in seen)
+
+
+def test_find_venv_script_uses_unresolved_executable_dir(monkeypatch, tmp_path):
+    scripts = tmp_path / "venv" / "bin"
+    scripts.mkdir(parents=True)
+    (scripts / "tunedeck-sidebar").write_text("")
+    monkeypatch.setattr(updater.sys, "platform", "linux")
+    monkeypatch.setattr(updater.sys, "executable", str(scripts / "python"))
+    monkeypatch.setattr(updater.sys, "prefix", str(tmp_path / "elsewhere"))
+    assert updater._find_venv_script("tunedeck-sidebar") == str(scripts / "tunedeck-sidebar")
+    assert updater._find_venv_script("missing") is None

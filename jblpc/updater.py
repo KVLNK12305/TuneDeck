@@ -10,6 +10,7 @@ Supports:
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import json
 import os
 import shutil
@@ -294,6 +295,23 @@ def _stop_running_daemon() -> bool:
     return False
 
 
+def _find_venv_script(name: str) -> Optional[str]:
+    """Locate a console script next to the running interpreter.
+
+    The directory is derived once from the *unresolved* interpreter path: in a venv
+    `python` may be a symlink/redirector to the base install, and resolving it would
+    point at the wrong `Scripts`/`bin` dir. `sys.prefix` is checked as a fallback.
+    """
+    is_win = sys.platform.startswith("win")
+    filename = f"{name}.exe" if is_win else name
+    scripts_dirs = [Path(sys.executable).parent, Path(sys.prefix) / ("Scripts" if is_win else "bin")]
+    for scripts_dir in scripts_dirs:
+        cand = scripts_dir / filename
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def _restart_daemon() -> bool:
     if _systemd_daemon_active():
         try:
@@ -307,12 +325,7 @@ def _restart_daemon() -> bool:
         except Exception:
             pass
 
-    exe = shutil.which("tunedeck-sidebar")
-    if not exe:
-        scripts_dir = Path(sys.executable).resolve().parent
-        cand = scripts_dir / ("tunedeck-sidebar.exe" if sys.platform.startswith("win") else "tunedeck-sidebar")
-        if cand.exists():
-            exe = str(cand)
+    exe = shutil.which("tunedeck-sidebar") or _find_venv_script("tunedeck-sidebar")
     if not exe:
         return False
 
@@ -357,14 +370,20 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
 
     try:
         if method == "git" and repo_root is not None:
+            # Untracked files (e.g. the installer-generated assets/logo.ico) cannot block a
+            # fast-forward pull, so only tracked modifications count as "dirty".
             dirty = subprocess.run(
-                ["git", "-C", str(repo_root), "status", "--porcelain"],
+                ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=no"],
                 capture_output=True,
                 text=True,
                 timeout=5,
             )
             if dirty.returncode == 0 and dirty.stdout.strip():
-                return _fail("Local uncommitted changes detected in git repo; commit or stash them before updating.")
+                files = ", ".join(line[3:] for line in dirty.stdout.splitlines()[:5] if line[3:])
+                return _fail(
+                    "Local uncommitted changes detected in git repo"
+                    f"{f' ({files})' if files else ''}; commit or stash them before updating."
+                )
 
             before = get_installed_commit(method, repo_root)
             pull = subprocess.run(
@@ -379,7 +398,11 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
 
             after = get_installed_commit(method, repo_root)
             if shutil.which("uv") and (repo_root / "uv.lock").exists():
-                sync = subprocess.run(["uv", "sync"], cwd=str(repo_root), capture_output=True, text=True, timeout=180)
+                sync_cmd = ["uv", "sync"]
+                if importlib.util.find_spec("PySide6") is not None:
+                    # Plain `uv sync` is exact and would uninstall the GUI extra.
+                    sync_cmd += ["--extra", "gui"]
+                sync = subprocess.run(sync_cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=180)
                 if sync.returncode != 0:
                     err = (sync.stderr or sync.stdout or "uv sync failed").strip()
                     return _fail(f"uv sync failed: {err}")
