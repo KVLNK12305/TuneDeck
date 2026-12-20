@@ -19,4 +19,3 @@ Use the issue templates when opening a new issue so the right labels are applied
 1. Keep PRs focused on a single bug, feature, or area.
 2. Fill out the PR checklist completely—especially the hardware testing section.
 3. Make sure local tests pass before requesting a review.
-'@ | Set-Content -Path "CONTRIBUTING.md" -Encoding utf8
