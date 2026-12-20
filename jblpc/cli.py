@@ -55,7 +55,7 @@ def print_banner():
         "╚█████╔╝██████╔╝███████╗    ██║     ╚██████╗\n"
         " ╚════╝ ╚═════╝ ╚══════╝    ╚═╝      ╚═════╝\n"
         "[/]"
-        "[dim]    Universal Controller · Linux Edition[/]"
+        "[dim]    Universal Controller · Linux · Windows · macOS (sim)[/]"
     )
     console.print(Panel(banner, border_style="#FF6600", padding=(0, 2)))
 
@@ -536,6 +536,10 @@ def cmd_eq(controller: HeadsetController, args: list[str], json_output: bool = F
             expected = len(p.eq_band_frequencies)
             if len(values) != expected:
                 console.print(f"[red]✗ Error:[/] {p.display_name} requires {expected} bands, but received {len(values)}.")
+                return 1
+
+            if any(v < -12 or v > 12 for v in values):
+                console.print("[red]✗ Error:[/] Band gain values must be between -12 and +12 dB.")
                 return 1
 
             if controller.set_eq_bands(values):
