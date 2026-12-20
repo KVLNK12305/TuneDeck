@@ -74,9 +74,13 @@ def detect_install_method() -> tuple[str, Optional[Path]]:
     if git_root is not None and shutil.which("git"):
         return "git", git_root
 
-    exe_parts = [p.lower() for p in Path(sys.executable).resolve().parts]
-    if "uv" in exe_parts and "tools" in exe_parts and shutil.which("uv"):
-        return "uv_tool", None
+    # Do not resolve(): a uv tool venv's python is a symlink to the base interpreter,
+    # which would erase the "uv/tools" path segment.
+    candidates = [Path(sys.executable), Path(sys.prefix)]
+    for cand in candidates:
+        parts = [p.lower() for p in cand.parts]
+        if "uv" in parts and "tools" in parts and shutil.which("uv"):
+            return "uv_tool", None
 
     return "pip", None
 
@@ -343,6 +347,12 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
     if restart_daemon:
         was_running = _stop_running_daemon()
 
+    def _fail(message: str) -> UpdateResult:
+        # The daemon was stopped before updating; bring it back even when the update fails.
+        if restart_daemon and was_running:
+            _restart_daemon()
+        return UpdateResult(ok=False, updated=False, method=method, message=message)
+
     try:
         if method == "git" and repo_root is not None:
             dirty = subprocess.run(
@@ -352,12 +362,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
                 timeout=5,
             )
             if dirty.returncode == 0 and dirty.stdout.strip():
-                return UpdateResult(
-                    ok=False,
-                    updated=False,
-                    method=method,
-                    message="Local uncommitted changes detected in git repo; commit or stash them before updating.",
-                )
+                return _fail("Local uncommitted changes detected in git repo; commit or stash them before updating.")
 
             before = get_installed_commit(method, repo_root)
             pull = subprocess.run(
@@ -368,14 +373,14 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
             )
             if pull.returncode != 0:
                 err = (pull.stderr or pull.stdout or "git pull failed").strip()
-                return UpdateResult(ok=False, updated=False, method=method, message=f"git pull failed: {err}")
+                return _fail(f"git pull failed: {err}")
 
             after = get_installed_commit(method, repo_root)
             if shutil.which("uv") and (repo_root / "uv.lock").exists():
                 sync = subprocess.run(["uv", "sync"], cwd=str(repo_root), capture_output=True, text=True, timeout=180)
                 if sync.returncode != 0:
                     err = (sync.stderr or sync.stdout or "uv sync failed").strip()
-                    return UpdateResult(ok=False, updated=False, method=method, message=f"uv sync failed: {err}")
+                    return _fail(f"uv sync failed: {err}")
             else:
                 pip_res = subprocess.run(
                     [sys.executable, "-m", "pip", "install", "-e", str(repo_root), "--no-build-isolation"],
@@ -385,7 +390,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
                 )
                 if pip_res.returncode != 0:
                     err = (pip_res.stderr or pip_res.stdout or "pip install failed").strip()
-                    return UpdateResult(ok=False, updated=False, method=method, message=f"pip update failed: {err}")
+                    return _fail(f"pip update failed: {err}")
 
             changed = before != after
             msg = (
@@ -405,7 +410,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
             )
             if res.returncode != 0:
                 err = (res.stderr or res.stdout or "uv tool install failed").strip()
-                return UpdateResult(ok=False, updated=False, method=method, message=f"uv tool update failed: {err}")
+                return _fail(f"uv tool update failed: {err}")
             restarted = _restart_daemon() if (restart_daemon and was_running) else False
             return UpdateResult(
                 ok=True,
@@ -423,7 +428,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
         )
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "pip install --upgrade failed").strip()
-            return UpdateResult(ok=False, updated=False, method=method, message=f"pip update failed: {err}")
+            return _fail(f"pip update failed: {err}")
         restarted = _restart_daemon() if (restart_daemon and was_running) else False
         return UpdateResult(
             ok=True,
@@ -433,9 +438,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
             restarted_daemon=restarted,
         )
     except Exception as exc:
-        if restart_daemon and was_running:
-            _restart_daemon()
-        return UpdateResult(ok=False, updated=False, method=method, message=f"Update failed: {exc}")
+        return _fail(f"Update failed: {exc}")
 
 
 def run_update_cli(args: list[str]) -> int:

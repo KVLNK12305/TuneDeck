@@ -84,3 +84,33 @@ def test_run_update_cli_check_only(monkeypatch):
         ),
     )
     assert updater.run_update_cli(["--check"]) == 0
+
+
+def test_detect_install_method_uv_tool_symlinked_python(monkeypatch, tmp_path):
+    """uv tool venvs symlink python to the base interpreter; detection must not resolve it."""
+    base = tmp_path / "usr" / "bin" / "python3"
+    base.parent.mkdir(parents=True)
+    base.write_text("")
+    venv = tmp_path / "home" / ".local" / "share" / "uv" / "tools" / "tunedeck"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").symlink_to(base)
+    monkeypatch.setattr(updater, "_find_git_root", lambda: None)
+    monkeypatch.setattr(updater.sys, "executable", str(venv / "bin" / "python"))
+    monkeypatch.setattr(updater.sys, "prefix", str(venv))
+    monkeypatch.setattr(updater.shutil, "which", lambda cmd: "/usr/bin/uv" if cmd == "uv" else None)
+    assert updater.detect_install_method() == ("uv_tool", None)
+
+
+def test_run_update_restarts_daemon_when_update_fails(monkeypatch, tmp_path):
+    restarted = []
+    monkeypatch.setattr(updater, "detect_install_method", lambda: ("git", tmp_path))
+    monkeypatch.setattr(updater, "_stop_running_daemon", lambda: True)
+    monkeypatch.setattr(updater, "_restart_daemon", lambda: restarted.append(True) or True)
+    monkeypatch.setattr(
+        updater.subprocess,
+        "run",
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout=" M x.py\n", stderr=""),
+    )
+    res = updater.run_update(check_only=False, restart_daemon=True)
+    assert res.ok is False
+    assert restarted == [True]
