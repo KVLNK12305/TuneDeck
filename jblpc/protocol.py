@@ -968,7 +968,7 @@ def get_system_battery_level(address: str) -> Optional[int]:
     (Linux BlueZ/bluetoothctl/UPower, macOS system_profiler, Windows PowerShell/PnP).
     Returns integer 0-100 or None if unavailable.
     """
-    if not address:
+    if not address or not is_valid_mac(address):
         return None
 
     if sys.platform == "win32":
@@ -1043,7 +1043,7 @@ def get_system_battery_level(address: str) -> Optional[int]:
         if res.returncode == 0:
             mac_clean = address.replace(":", "_").lower()
             for line in res.stdout.splitlines():
-                if mac_clean in line.lower() or "headset" in line.lower():
+                if mac_clean in line.lower():
                     info = subprocess.run(["upower", "-i", line.strip()], capture_output=True, timeout=3, text=True)
                     m = re.search(r"percentage:\s*(\d+)%", info.stdout)
                     if m:
