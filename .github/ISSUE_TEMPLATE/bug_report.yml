@@ -20,8 +20,8 @@ body:
     attributes:
       label: Affected Area
       options:
-        - area: controller (HeadsetController API)
-        - area: protocol (Airoha RACE / RFCOMM wire layer)
+        - "area: controller (HeadsetController API)"
+        - "area: protocol (Airoha RACE / RFCOMM wire layer)"
         - Other / Not sure
     validations:
       required: true

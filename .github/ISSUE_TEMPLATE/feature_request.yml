@@ -26,8 +26,8 @@ body:
     attributes:
       label: Affected Area
       options:
-        - area: controller (HeadsetController API)
-        - area: protocol (Airoha RACE / RFCOMM wire layer)
+        - "area: controller (HeadsetController API)"
+        - "area: protocol (Airoha RACE / RFCOMM wire layer)"
         - Other / Not sure
     validations:
       required: true
@@ -36,6 +36,5 @@ body:
     attributes:
       label: Hardware / Experimental Notes
       options:
-        - label: Requires a real JBL device to verify (`status: needs-hardware`)
+        - label: "Requires a real JBL device to verify (`status: needs-hardware`)"
         - label: Exploratory / proof-of-concept behind `TUNEDECK_EXPERIMENTAL=1`
-'@ | Set-Content -Path ".github\ISSUE_TEMPLATE\feature_request.yml" -Encoding utf8
