@@ -17,7 +17,7 @@ const winHotkeysLua = `sidebar = {
 
 const hyprLuaSnippet = `-- ~/.config/caelestia/hypr-user.lua
 -- Bind SUPER + J to toggle TuneDeck Quick Deck
-bind("SUPER", "J", "exec", "tunedeck-sidebar --toggle")`;
+hl.bind("SUPER + J", hl.dsp.exec_cmd("tunedeck-sidebar --toggle"))`;
 ---
 
 <DocsLayout
@@ -146,8 +146,8 @@ bind("SUPER", "J", "exec", "tunedeck-sidebar --toggle")`;
       </tr>
       <tr>
         <td><strong>Textual TUI</strong></td>
-        <td>Arrows / Tab / Enter / <code>q</code></td>
-        <td>Navigate controls, adjust bands/sliders, and exit cleanly</td>
+        <td>Arrows or <code>a</code>/<code>d</code>/<code>w</code>/<code>s</code>, <code>1</code>-<code>4</code>, <code>n</code>, <code>e</code>, <code>q</code></td>
+        <td>Select/adjust EQ bands, pick noise mode (Off/ANC/Ambient/TalkThru), cycle noise or EQ, and quit</td>
       </tr>
     </tbody>
   </table>

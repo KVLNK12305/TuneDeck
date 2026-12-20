@@ -174,6 +174,8 @@ Supported hotkey targets: `toggle`, `show`, `hide`, `cycle_noise`, `cycle_eq`, `
 | `status [--json]` | Connection state, model, noise mode, battery |
 | `anc` / `ambient` / `talkthru` / `noiseoff` | Set noise mode |
 | `battery` | Battery level |
+| `health [--json]` | Estimated battery health, cycles and retention trend |
+| `battery-log` | Record a battery reading into the health database |
 | `eq [preset or bands...] [--save]` | View or set EQ (hardware is experimental) |
 | `poweroff` | Power off headphones (experimental) |
 | `scan` | List paired JBL devices |
@@ -187,11 +189,11 @@ tunedeck cli eq 5 4 3 2 1 0 -1 -2 -3 -4   # gains in dB, -12 to +12
 
 ### TUI keys
 
-`q` quit, `c`/`x` connect/disconnect, `n` cycle noise mode, `1`-`4` pick noise mode, `e` cycle EQ preset, arrows or `a`/`d`/`w`/`s` edit EQ bands, `Ctrl+S` save EQ, `b` refresh battery, `h` battery health, `p` power off, `m` toggle sim/hardware.
+`q` quit, `c`/`x` connect/disconnect, `n` cycle noise mode, `1`-`4` pick noise mode (Off / ANC / Ambient / TalkThru; note the order differs from the Quick Deck), `r` refresh, `e` cycle EQ preset, arrows or `a`/`d`/`w`/`s` edit EQ bands, `Ctrl+S` save EQ, `b` refresh battery, `h` battery health, `p` power off, `m` toggle sim/hardware.
 
 ## Model profiles
 
-The catalog has 30 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. Over-ear and TWS models are marked as Airoha RACE; portable speakers and PartyBox models are simulator-only. Run `tunedeck cli models` for the full list.
+The catalog has 43 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. Over-ear and TWS models are marked as Airoha RACE; portable speakers and PartyBox models are simulator-only. Run `tunedeck cli models` for the full list.
 
 If you own a JBL headset and try this, please open an issue with your model and what worked. `tunedeck cli diagnose` output helps.
 
