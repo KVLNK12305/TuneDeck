@@ -1,5 +1,7 @@
 textual>=0.50.0
 rich>=13.0.0
+PySide6-Essentials>=6.5.0
+dbus-fast>=2.0.0; sys_platform == 'linux'
 platformdirs>=4.0.0
 pytest>=8.0.0
 pytest-asyncio>=0.23.0

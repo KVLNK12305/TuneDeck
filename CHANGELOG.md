@@ -106,7 +106,7 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
     - Statistical telemetry cards for Equivalent Full Cycles (EFC), active discharge rate (%/hr), retention trends, and confidence ratings.
     - Interactive synthetic battery scenario generator (`healthy`, `degraded`, `gaps`, `clock_jumps`).
   - **Device Header Bar (`DeviceBarWidget`)**:
-    - Real-time connection status dot, model selector dropdown across all 30 models, simulation toggle, and safe remote power-off confirmation dialog.
+    - Real-time connection status dot, model selector dropdown across all 43 models, simulation toggle, and safe remote power-off confirmation dialog.
   - **Device Spotlight Card (`DeviceSpotlightWidget`)**:
     - High-fidelity product picture showcase for selected hardware with antialiased rounded corner masking.
     - Category badges, protocol tags (`AIROHA RACE`), and dynamic hardware capability tags (`ANC`, `Ambient`, `TalkThru`, `EQ`, `PartyBoost`, `Auracast`).
