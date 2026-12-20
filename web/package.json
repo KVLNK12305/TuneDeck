@@ -1,7 +1,6 @@
 {
   "name": "tunedeck-web",
   "type": "module",
-  "version": "0.4.0",
   "private": true,
   "scripts": {
     "dev": "astro dev",

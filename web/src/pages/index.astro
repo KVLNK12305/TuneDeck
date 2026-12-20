@@ -3,6 +3,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import { InteractiveDeckStudio } from '../components/InteractiveDeckStudio';
 import { SpotlightCard } from '../components/SpotlightCard';
 import { InstallTabs } from '../components/InstallTabs';
+import { readFileSync } from 'node:fs';
+
+// Single source of truth for the version: jblpc/__init__.py
+const appVersion =
+  readFileSync(new URL('../../../jblpc/__init__.py', import.meta.url), 'utf8').match(
+    /__version__\s*=\s*"([^"]+)"/,
+  )?.[1] ?? 'dev';
 
 const narrationSteps = [
   {
@@ -178,7 +185,7 @@ const cameraStops = [
               class="td-shimmer-pill inline-flex items-center gap-2 rounded-full border border-[var(--td-border)] px-3.5 py-1 text-xs font-semibold text-[var(--td-text-muted)] hover:border-[var(--td-secondary)] transition-colors"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-[var(--td-brand)]" />
-              <span>v0.4.0 · Linux (GNOME · KDE · Hyprland · Sway) &amp; Windows 11</span>
+              <span>v{appVersion} · Linux (GNOME · KDE · Hyprland · Sway) &amp; Windows 11</span>
             </a>
 
             <h1 data-gsap="hero" class="mt-8 text-4xl sm:text-6xl font-bold tracking-[-0.035em] leading-[1.04]">

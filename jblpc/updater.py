@@ -58,7 +58,9 @@ def _package_version() -> str:
     try:
         return importlib.metadata.version("tunedeck")
     except Exception:
-        return "0.4.0"
+        from . import __version__
+
+        return __version__
 
 
 def _find_git_root() -> Optional[Path]:
