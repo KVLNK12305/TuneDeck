@@ -232,7 +232,8 @@ def parse_frames(buf: bytes) -> tuple[list[Frame], bytes]:
         length = struct.unpack_from("<H", buf, 2)[0]
 
         # 2. Check for oversized / corrupted frame length
-        if length > MAX_FRAME_LENGTH:
+        # Length covers opcode (2) + payload, so anything below 2 is corrupt
+        if length < 2 or length > MAX_FRAME_LENGTH:
             # Corrupted frame length: drop magic byte and seek next
             buf = buf[1:]
             continue
