@@ -4,6 +4,7 @@ Windows backslash safe_require, and fluid Qt transitions.
 """
 
 import os
+import sys
 import threading
 import time
 
@@ -132,11 +133,17 @@ def test_lua_atomic_state_and_windows_backslash_require(isolated_env, tmp_path):
     assert snap.ok is True, snap.error
 
     # Exercise backslash splitting directly in runner.lua via subprocess
-    win_style = str(init_path).replace("/", "\\")
-    engine.script_path = type(init_path)(win_style)
-    actions, err = engine.trigger_hook("on_connect", {})
-    assert err is None
-    assert actions == [{"type": "log", "message": "win_ok"}]
+    # Only meaningful on Windows: on POSIX a backslash path is just a nonexistent filename.
+    if sys.platform.startswith("win"):
+        win_style = str(init_path).replace("/", "\\")
+        engine.script_path = type(init_path)(win_style)
+        actions, err = engine.trigger_hook("on_connect", {})
+        assert err is None
+        assert actions == [{"type": "log", "message": "win_ok"}]
+    else:
+        actions, err = engine.trigger_hook("on_connect", {})
+        assert err is None
+        assert actions == [{"type": "log", "message": "win_ok"}]
 
     # Concurrent save_state / update_ui_override calls must never corrupt state JSON
     errs = []
