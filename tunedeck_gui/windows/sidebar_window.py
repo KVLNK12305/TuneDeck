@@ -65,6 +65,7 @@ from jblpc.system_audio import (
 )
 
 from ..bridge import GuiControllerBridge
+from ..hyprland import move_window_relative
 from ..caelestia_theme import (
     BUILTIN_THEMES,
     SidebarPalette,
@@ -260,6 +261,15 @@ class SidebarWindow(QMainWindow):
         self._height_anim.setDuration(160)
         self._height_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._height_anim.valueChanged.connect(self._on_height_anim_step)
+
+        # Deferred, coalesced geometry fit. Widgets added to a visible layout
+        # are only shown on the next event-loop pass, so measuring in the same
+        # call that rebuilt the tiles sees them as hidden (deck collapses to the
+        # 240 px floor) or reads the previous layout's stale hint.
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.setInterval(0)
+        self._fit_timer.timeout.connect(self._apply_deck_geometry)
 
         self._build_ui()
         self._setup_tray()
@@ -769,7 +779,10 @@ class SidebarWindow(QMainWindow):
         # 1. Lua sliders right below System Volume (GNOME slider stack)
         sliders = [a for a in visible_actions if a.kind == "slider"]
         for act in sliders:
-            init_v = int(act.default) if act.default is not None else act.min_val
+            # Keep the user's last value across reloads/rebuilds; fall back to
+            # the script default only the first time the slider appears.
+            fallback = int(act.default) if act.default is not None else act.min_val
+            init_v = max(act.min_val, min(act.max_val, int(self._action_states.get(act.id, fallback))))
             bar = DeckTrackSlider(
                 label=act.label,
                 icon=act.icon or "sliders",
@@ -781,8 +794,9 @@ class SidebarWindow(QMainWindow):
             )
             bar.set_palette(self.palette)
             bar.set_customize_mode(self._customize_mode)
-            bar.value_committed.connect(lambda v, aid=act.id: self._trigger_lua_action(aid, value=v))
+            bar.value_committed.connect(lambda v, aid=act.id: self._on_lua_slider_committed(aid, v))
             bar.customize_clicked.connect(lambda aid=act.id: self._open_icon_customizer(aid))
+            self._mark_hidden(bar, act.hidden)
             self._lua_sliders_box.addWidget(bar)
             self._action_widgets.append(bar)
 
@@ -866,6 +880,7 @@ class SidebarWindow(QMainWindow):
                 tile.set_customize_mode(self._customize_mode)
                 tile.primary_clicked.connect(self._on_action_tile_triggered)
                 tile.customize_requested.connect(self._open_icon_customizer)
+                self._mark_hidden(tile, act.hidden)
                 tiles_to_place.append(tile)
                 self._action_widgets.append(tile)
 
@@ -886,6 +901,19 @@ class SidebarWindow(QMainWindow):
                 self._preset_buttons.append(pill)
 
         self._fit_deck_geometry()
+
+    @staticmethod
+    def _mark_hidden(widget: QWidget, hidden: bool) -> None:
+        """Dim controls the user hid; they are only listed in customize mode."""
+        if hidden:
+            eff = QGraphicsOpacityEffect(widget)
+            eff.setOpacity(0.45)
+            widget.setGraphicsEffect(eff)
+            widget.setToolTip(f"{widget.toolTip() or 'Control'} (hidden; tap to edit)")
+
+    def _on_lua_slider_committed(self, action_id: str, value: int) -> None:
+        self._action_states[action_id] = int(value)
+        self._trigger_lua_action(action_id, value=value)
 
     def _cycle_core_noise(self) -> None:
         state = self.bridge.controller.state
@@ -1114,9 +1142,28 @@ QLineEdit:focus {{
                 self.move(self._target_pos.x(), self._anchor_bottom_y - cur_h)
 
     def _fit_deck_geometry(self) -> None:
+        """Resize the deck to its content, after any pending child show events.
+
+        While hidden there is nothing pending to wait for, so fit immediately;
+        while visible, defer one event-loop pass (multiple calls coalesce).
+        """
+        if self.isVisible():
+            self._fit_timer.start()
+        else:
+            self._apply_deck_geometry()
+
+    def _apply_deck_geometry(self) -> None:
+        if self._closing:
+            return
         sb = self.lua_snapshot.sidebar
         w = sb.width
         self.setFixedWidth(w)
+        # Recompute the layout now so sizeHint reflects the current children
+        # (customize bar, rebuilt tiles), not the previous arrangement.
+        root_layout = self._root.layout()
+        if root_layout is not None:
+            root_layout.invalidate()
+            root_layout.activate()
         self._root.adjustSize()
         hint_h = max(210, self._root.sizeHint().height())
         h = max(hint_h, 240)
@@ -1131,7 +1178,12 @@ QLineEdit:focus {{
 
         if self._is_hyprland_wayland():
             self._height_anim.stop()
+            old_h = self.height()
             self.setFixedSize(w, h)
+            # The compositor's move rule only placed us at map time; keep a
+            # bottom-anchored deck's bottom edge fixed as its height changes.
+            if self.isVisible() and old_h != h and sb.anchor in ("bottom-left", "bottom-right", "auto"):
+                move_window_relative(0, old_h - h, self.windowTitle())
             return
 
         anchor = sb.anchor
@@ -1313,6 +1365,9 @@ QLineEdit:focus {{
             "has_ambient_aware": state.profile.has_ambient_aware,
             "has_talkthru": state.profile.has_talkthru,
             "experimental_enabled": experimental_commands_enabled(),
+            # Current OS output volume, so Lua can enforce limits without
+            # overwriting the user's level.
+            "system_volume": self._vol_bar.value(),
         }
 
     def _run_lua_hook(self, hook_name: str, data: dict) -> None:
@@ -1532,8 +1587,24 @@ QLineEdit:focus {{
         self._last_hotplug_attempt = now
         self.bridge.probe_and_connect_async()
 
+    def ensure_connected(self) -> None:
+        """Reconnect if needed, without touching the UI.
+
+        Sent by a second ``--daemon`` launch (session autostart, a service
+        restart). It must stay cheap and idempotent: it used to reload init.lua,
+        and a restart-looping unit re-sent it every 2 s, rebuilding the deck
+        mid-interaction. Shares the hotplug rate limit.
+        """
+        if self.bridge.simulate or self.bridge.controller.connected:
+            return
+        now = time.monotonic()
+        if now - self._last_hotplug_attempt < 4.5:
+            return
+        self._last_hotplug_attempt = now
+        self.bridge.probe_and_connect_async()
+
     def reclaim_connection(self) -> None:
-        """Reload config/presets and reclaim Bluetooth connection if needed."""
+        """Studio released the device: reload config/presets and reconnect now."""
         self._full_gui_proc = None
         self._last_hotplug_attempt = 0.0
         self.reload_lua()
@@ -1719,7 +1790,7 @@ QLineEdit:focus {{
         self._clear_page_anim()
         if hasattr(self, "_toast_banner"):
             self._toast_banner.clear_all()
-        for timer_attr in ("_hotplug_timer", "_reload_debounce", "_blur_timer"):
+        for timer_attr in ("_hotplug_timer", "_reload_debounce", "_blur_timer", "_fit_timer"):
             t = getattr(self, timer_attr, None)
             if t is not None:
                 t.stop()
