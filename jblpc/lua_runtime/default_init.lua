@@ -37,8 +37,8 @@ return {
     -- ─── Custom Safe EQ Presets (mini curve selector + full EQ deep-link) ─
     presets = {
         {
-            id = "harman_warm",
-            name = "Harman Warm",
+            id = "warm_tilt",
+            name = "Warm Tilt",
             bands = { 3, 2, 1, 0, 0, 0, 1, 2, 1, 0 },
         },
         {
@@ -106,10 +106,15 @@ return {
             default = 65,
             unit = "%",
             label = "Safe Volume Cap",
-            description = "Drag or scroll to cap PipeWire listening level",
+            description = "Upper limit for the OS volume; only lowers it when above",
             on_change = function(val, device, api)
-                api.set_system_volume(val)
+                -- A cap is a ceiling, not a volume knob: remember the limit and
+                -- only pull the volume down if it is currently louder.
                 api.set_state("volume_cap", val)
+                local vol = tonumber(device.system_volume)
+                if vol and vol > val then
+                    api.set_system_volume(val)
+                end
             end,
         },
     },
@@ -127,6 +132,16 @@ return {
             local level = event.battery or -1
             if level > 0 and level <= 15 then
                 api.notify("JBL Low Battery", "Battery at " .. level .. "%. Consider charging soon.")
+            end
+        end,
+
+        on_volume_change = function(event, api)
+            -- Enforce the Safe Volume Cap when the deck volume slider goes above it.
+            local cap = tonumber(api.get_state("volume_cap", nil))
+            local vol = tonumber(event.volume)
+            if cap and vol and vol > cap then
+                api.set_system_volume(cap)
+                api.toast("Volume capped", "Limited to " .. cap .. "%")
             end
         end,
 

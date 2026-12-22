@@ -57,6 +57,25 @@ ALLOWED_HYPR_DISPATCHES = {
 }
 
 
+def _as_int(value: Any) -> Optional[int]:
+    """int(value) for numbers and numeric strings from Lua JSON, else None.
+
+    Lua scripts are user code: a bad value must skip that one action, not
+    raise out of apply_actions and drop every action queued after it.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _applescript_quote(text: str) -> str:
+    """Quote text as an AppleScript string literal (backslash first, then quotes)."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def find_lua_binary() -> Optional[str]:
     """Locate LuaJIT (preferred) or standard Lua interpreter."""
     for candidate in ("luajit", "lua", "lua5.4", "lua5.3", "lua5.1"):
@@ -296,7 +315,7 @@ class LuaEngine:
             sidebar=LuaSidebarConfig(anchor="auto"),
             presets=[
                 LuaCustomPreset(
-                    id="harman_warm", name="Harman Warm",
+                    id="warm_tilt", name="Warm Tilt",
                     bands=[3, 2, 1, 0, 0, 0, 1, 2, 1, 0], headroom_db=-3.0,
                 ),
                 LuaCustomPreset(
@@ -323,7 +342,7 @@ class LuaEngine:
                     id="safe_cap", kind="slider", icon="shield",
                     min_val=20, max_val=85, default=65, unit="%",
                     label="Safe Volume Cap",
-                    description="Drag or scroll to adjust OS volume cap",
+                    description="Upper limit for the OS volume; only lowers it when above",
                 ),
             ],
             hooks=[],
@@ -537,7 +556,11 @@ class LuaEngine:
                 out.insert(0, {"type": "set_noise_mode", "mode": "ambient"})
             return out
         if aid == "safe_cap" and val is not None:
-            return [{"type": "set_system_volume", "percent": int(val)}]
+            # Ceiling semantics: only lower the OS volume when it exceeds the cap.
+            vol = dev.get("system_volume")
+            if isinstance(vol, (int, float)) and not isinstance(vol, bool) and vol > int(val):
+                return [{"type": "set_system_volume", "percent": int(val)}]
+            return []
         return []
 
     def apply_actions(
@@ -602,12 +625,11 @@ class LuaEngine:
                         pass
                 elif sys.platform == "darwin" and shutil.which("osascript"):
                     try:
-                        esc_t = title.replace('"', '\\"')
-                        esc_b = body.replace('"', '\\"')
-                        subprocess.run(
-                            ["osascript", "-e", f'display notification "{esc_b}" with title "{esc_t}"'],
-                            timeout=2,
+                        script = (
+                            f"display notification {_applescript_quote(body)} "
+                            f"with title {_applescript_quote(title)}"
                         )
+                        subprocess.run(["osascript", "-e", script], timeout=2)
                         sent_native = True
                     except Exception:
                         pass
@@ -616,7 +638,11 @@ class LuaEngine:
                 executed.append("notify")
 
             elif atype == "set_system_volume":
-                pct = max(0, min(100, int(act.get("percent", 50))))
+                raw_pct = _as_int(act.get("percent", 50))
+                if raw_pct is None:
+                    _log(f"Invalid system volume from Lua: {act.get('percent')!r}")
+                    continue
+                pct = max(0, min(100, raw_pct))
                 if os_set_system_volume(pct):
                     _log(f"System volume -> {pct}%")
                 executed.append(f"set_system_volume:{pct}")
@@ -660,8 +686,13 @@ class LuaEngine:
                     raw_bands = act.get("bands") or []
                     if isinstance(raw_bands, list) and controller is not None:
                         expected = len(controller.state.profile.eq_band_frequencies)
-                        if len(raw_bands) == expected:
-                            clamped = [max(-12, min(12, int(b))) for b in raw_bands]
+                        gains = [_as_int(b) for b in raw_bands]
+                        if None in gains:
+                            _log(f"Invalid EQ band values from Lua: {raw_bands!r}")
+                        elif len(gains) != expected:
+                            _log(f"Lua EQ needs {expected} bands, got {len(gains)}")
+                        else:
+                            clamped = [max(-12, min(12, g)) for g in gains]
                             headroom = calculate_preamp_headroom(clamped)
                             _log(f"Lua EQ bands (headroom trim: {headroom:.1f} dB)")
                             controller.set_eq_bands(clamped)

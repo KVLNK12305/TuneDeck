@@ -60,7 +60,7 @@ const MODELS: ModelSpec[] = [
 ];
 
 const PRESETS: Record<string, number[]> = {
-  'Harman Warm': [3, 2, 1, 0, 0, 0, 1, 2, 1, 0],
+  'Warm Tilt': [3, 2, 1, 0, 0, 0, 1, 2, 1, 0],
   'Deep Focus': [1, 1, 0, 0, 2, 3, 2, 0, -1, -1],
   'Late Night': [-2, -1, 0, 1, 2, 2, 1, 0, -1, -2],
   'Bass Boost': [6, 5, 4, 2, 0, 0, 0, 1, 2, 2],
@@ -89,8 +89,8 @@ export function InteractiveDeckStudio() {
   const [volume, setVolume] = useState(64);
   const [muted, setMuted] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [activePreset, setActivePreset] = useState('Harman Warm');
-  const [bands, setBands] = useState<number[]>(PRESETS['Harman Warm']);
+  const [activePreset, setActivePreset] = useState('Warm Tilt');
+  const [bands, setBands] = useState<number[]>(PRESETS['Warm Tilt']);
   const [theme, setTheme] = useState<TuneDeckThemeId>('onyx');
 
   useEffect(() => {

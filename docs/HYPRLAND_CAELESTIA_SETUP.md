@@ -94,7 +94,7 @@ return {
     },
 
     presets = {
-        { id = "harman_warm", name = "Harman Warm", bands = { 3, 2, 1, 0, 0, 0, 1, 2, 1, 0 } },
+        { id = "warm_tilt", name = "Warm Tilt", bands = { 3, 2, 1, 0, 0, 0, 1, 2, 1, 0 } },
         { id = "deep_focus",  name = "Deep Focus",  bands = { 1, 1, 0, 0, 2, 3, 2, 0, -1, -1 } },
     },
 
@@ -138,4 +138,4 @@ return {
 | `tunedeck-sidebar --toggle` | Toggle visibility (bind to `SUPER + J`) |
 | `tunedeck-sidebar --reload-lua` | Hot-reload `init.lua` and Caelestia colors |
 | `tunedeck-gui` | Open Audio Studio (delegates to the running daemon over IPC so RFCOMM, state, and theme stay in sync) |
-| `systemctl --user restart tunedeck-sidebar.service` | Cleanly restart the systemd-managed daemon (prefer this over `--replace`, since `Restart=always` would otherwise respawn a second instance) |
+| `systemctl --user restart tunedeck-sidebar.service` | Cleanly restart the systemd-managed daemon (prefer this over `--replace`, which stops the service's instance and starts one outside systemd) |

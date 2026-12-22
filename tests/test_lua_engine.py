@@ -42,7 +42,7 @@ def test_default_init_lua_loads_cleanly(tmp_path, lua_bin):
     assert snap.sidebar.height == 340
     assert snap.sidebar.caelestia_sync is True
     assert len(snap.presets) == 3
-    assert snap.presets[0].id == "harman_warm"
+    assert snap.presets[0].id == "warm_tilt"
     assert snap.presets[0].headroom_db == -3.0
     assert len(snap.actions) == 3
     assert snap.actions[0].icon == "bolt"
@@ -274,3 +274,76 @@ def test_lua_utf8_roundtrip_without_mojibake(isolated_env, tmp_path, lua_bin):
     )
     assert err is None
     assert any(a.get("body") == "ANC · 60%" for a in actions if a.get("type") == "toast")
+
+
+# ── Safe Volume Cap: a ceiling, never a volume knob ─────────────────────────
+#
+# Regression: dragging the shield "Safe Volume Cap" slider used to call
+# set_system_volume(val) unconditionally, so the OS volume followed the cap
+# slider up and down. A cap may only ever *lower* a volume that is above it.
+
+
+def _volume_writes(actions):
+    return [a["percent"] for a in actions if a.get("type") == "set_system_volume"]
+
+
+@pytest.fixture
+def default_engine(isolated_env, tmp_path, lua_bin):
+    dest = tmp_path / "init.lua"
+    ensure_default_lua_config(dest)
+    engine = LuaEngine(script_path=dest, lua_binary=lua_bin)
+    assert engine.reload().ok
+    return engine
+
+
+@pytest.mark.parametrize(
+    "cap, current, expected",
+    [
+        (65, 40, []),      # quieter than the cap: untouched
+        (65, 65, []),      # exactly at the cap: untouched
+        (65, 66, [65]),    # just above: pulled down to the cap
+        (20, 100, [20]),   # minimum cap from full volume
+        (85, 10, []),      # raising the cap never raises the volume
+        (50, None, []),    # mixer unavailable: never guess a level
+    ],
+)
+def test_safe_cap_slider_only_lowers_volume_above_cap(default_engine, cap, current, expected):
+    actions, err = default_engine.trigger_hook(
+        "on_action", {"action_id": "safe_cap", "value": cap, "device": {"system_volume": current}}
+    )
+    assert err is None
+    assert _volume_writes(actions) == expected
+    assert default_engine.load_state()["volume_cap"] == cap
+
+
+def test_safe_cap_enforced_when_volume_raised_past_it(default_engine):
+    default_engine.trigger_hook("on_action", {"action_id": "safe_cap", "value": 50, "device": {"system_volume": 30}})
+
+    below, err = default_engine.trigger_hook("on_volume_change", {"volume": 45})
+    assert err is None and _volume_writes(below) == []
+
+    above, err = default_engine.trigger_hook("on_volume_change", {"volume": 80})
+    assert err is None
+    assert _volume_writes(above) == [50]
+    assert any(a.get("type") == "toast" for a in above)
+
+
+def test_volume_change_without_cap_set_is_untouched(default_engine):
+    actions, err = default_engine.trigger_hook("on_volume_change", {"volume": 100})
+    assert err is None
+    assert _volume_writes(actions) == []
+
+
+@pytest.mark.parametrize(
+    "cap, current, expected",
+    [(65, 40, []), (65, 90, [65]), (85, 10, []), (50, None, []), (50, True, [])],
+)
+def test_safe_cap_builtin_fallback_is_a_ceiling(isolated_env, tmp_path, cap, current, expected):
+    engine = LuaEngine(script_path=tmp_path / "init.lua", lua_binary="")
+    engine.lua_binary = None
+    engine.reload()
+    actions, err = engine.trigger_hook(
+        "on_action", {"action_id": "safe_cap", "value": cap, "device": {"system_volume": current}}
+    )
+    assert err is None
+    assert _volume_writes(actions) == expected
