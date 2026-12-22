@@ -125,7 +125,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 ExecStart=$BIN_DIR/tunedeck-sidebar --daemon
-Restart=always
+Restart=on-failure
 RestartSec=2
 KillMode=process
 

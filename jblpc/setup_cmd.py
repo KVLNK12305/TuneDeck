@@ -320,7 +320,7 @@ def _setup_linux(*, startup: bool, uninstall: bool) -> list[str]:
                     "[Service]\n"
                     "Type=simple\n"
                     f"ExecStart={sidebar_cmd} --daemon\n"
-                    "Restart=always\n"
+                    "Restart=on-failure\n"
                     "RestartSec=2\n"
                     "KillMode=process\n\n"
                     "[Install]\n"

@@ -84,7 +84,9 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
         elif c == "hide":
             window.hide_sidebar()
         elif c == "reload":
-            window.reclaim_connection()
+            window.reload_lua()
+        elif c == "reconnect":
+            window.ensure_connected()
         elif c == "reclaim":
             window.reclaim_connection()
         elif c == "studio" or c.startswith("studio:"):
@@ -187,7 +189,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             import time
             time.sleep(0.35)
     elif args.daemon:
-        if send_ipc_command("reclaim", sock_path):
+        # Already running: just make sure it is connected. Exit 0 so a
+        # Restart=on-failure unit does not relaunch us in a loop.
+        if send_ipc_command("reconnect", sock_path):
             return 0
     elif send_ipc_command("show", sock_path):
         return 0
