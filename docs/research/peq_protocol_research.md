@@ -1,81 +1,85 @@
-# Research Document: Airoha RACE PEQ Decompilation & Protocol Specification
+# Research Notes: Equalizer (PEQ) Command Format
 
-> **Status**: Research Guide & Protocol Analysis  
-> **Applies to**: JBL Tune Series (Tune 770NC, Tune 230NC, Tune 130NC) & Airoha-based hardware  
+> **Status**: Open research. Nothing in this document is confirmed on hardware.
+> **Applies to**: Airoha-based JBL headphones and earbuds (e.g. Tune 770NC, Tune 230NC, Tune 130NC).
 
----
+## 1. Problem
 
-## 1. Objective
+TuneDeck's equalizer command uses an unverified opcode (`OP_EQ_SET = 0x0A01`)
+with a guessed payload `[band_count, gain0, gain1, ...]`. The device never
+acknowledges it, so it stays behind `TUNEDECK_EXPERIMENTAL=1`.
 
-TuneDeck's existing equalizer implementation relies on an unverified opcode (`OP_EQ_SET = 0x0A01`) with a naive raw-byte payload `[len(bands), band0, band1, ...]`. This does not match real Airoha DSP architectures and cannot be confirmed on physical hardware without `TUNEDECK_EXPERIMENTAL=1`.
+These notes describe how to find the real format **clean-room**, using only
+traffic between hardware you own and software you are licensed to run.
 
-This document specifies the research workflow to decompile the official mobile companion app and extract the genuine Parametric EQ (PEQ) packet structure.
+## 2. Ground rules (read before contributing)
 
----
+TuneDeck is an independent interoperability project. To keep it free of
+third-party copyrighted material:
 
-## 2. Target APK Packages
+- **Do not** decompile, disassemble, or otherwise reverse-engineer vendor apps
+  or SDKs (APK/IPA files, native libraries, firmware images), and do not
+  submit code, constants, class names, or strings copied from them. App and
+  SDK licenses usually forbid this, and copied code would taint the project.
+- **Do** observe the bytes your own device sends and receives over Bluetooth
+  during normal use. Protocol facts (opcodes, field layouts) learned this way
+  are not copyrightable expression, and recording your own device's traffic
+  is ordinary interoperability work.
+- Contributions must describe the observed bytes and how you captured them,
+  never where else they came from.
 
-The official Harman / JBL mobile applications for Android:
-- **JBL Headphones App**: Package ID `com.harman.hkcompanion` (or `com.jbl.headphone`)
-- **Airoha SDK components**: Bundled inside the APK under native and Java namespaces:
-  - `com.airoha.race.*`
-  - `com.airoha.race.peq.*`
-  - `com.airoha.lib.*`
+## 3. Capture methodology
 
----
+### Android (Bluetooth HCI snoop log)
 
-## 3. Decompilation Methodology
+1. Enable *Developer options* → *Enable Bluetooth HCI snoop log*, then toggle
+   Bluetooth off and on.
+2. Connect the headset and use the vendor app normally: select each EQ
+   preset once, then move one custom band at a time to a known value
+   (e.g. band 1 to +6 dB, back to 0, then band 2), pausing between changes.
+3. Collect the log with `adb bugreport` and open `btsnoop_hci.log` in
+   Wireshark.
+4. Filter for the RFCOMM channel the device uses for RACE (usually 21; see
+   `tunedeck cli diagnose --probe`): `btrfcomm.channel == 21`.
 
-### Tooling
-Use `jadx` (or `apktool` + `jadx-gui`):
+### Linux (btmon)
 
-```bash
-# Decompile the APK
-jadx -d ./decompiled_jbl ./jbl_headphones.apk
-```
+`sudo btmon -w capture.snoop` records all HCI traffic while TuneDeck or any
+other client talks to the device; open the file in Wireshark.
 
-### Search Queries & Grep Targets
+### What to record
 
-Search for Airoha RACE command builders and PEQ constants:
-```bash
-cd ./decompiled_jbl
-# Search for RACE opcodes related to EQ
-grep -rn "0x0A0" .
-grep -rn "0x0E0" .
-grep -rn "RACE_PEQ" .
-grep -rn "PEQ_SECTOR" .
-grep -rn "setPeq" .
-grep -rn "Biquad" .
-```
+For each action, note the wall-clock time and the exact change made, so
+frames can be matched to actions. Frames start with `0x05`, then the type
+byte (`0x5A` request, `0x5B` response, `0x5C`/`0x5D` notification), a
+2-byte little-endian length, and a 2-byte little-endian opcode.
 
----
+## 4. Hypotheses to test
 
-## 4. Expected Airoha RACE PEQ Architecture
+Airoha DSPs commonly implement parametric EQ as a cascade of biquad IIR
+filters (the standard filter described in the public *Audio EQ Cookbook*):
 
-Based on Airoha AB156x / AB158x DSP firmware specifications, genuine PEQ packet structures do not transmit raw ASCII or integer gains. Instead, they structure equalization into **Biquad IIR Filter Banks**:
-
-### Biquad Filter Formula
 $$H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{a_0 + a_1 z^{-1} + a_2 z^{-2}}$$
 
-### Expected Payload Fields
-1. **Target Subsystem / Channel**: Left, Right, or Stereo master.
-2. **Band Index**: $0 \dots N-1$ (e.g. 10 bands for Tune 770NC, 5 bands for Tune 230NC).
-3. **Filter Type**:
-   - `0x00`: Peaking / Bell filter
-   - `0x01`: Low Shelf
-   - `0x02`: High Shelf
-   - `0x03`: High Pass / Low Pass
-4. **Center Frequency ($f_0$)**: 16-bit or 32-bit fixed point (Hz).
-5. **Quality Factor ($Q$)**: 16-bit fixed point ($Q \times 1000$).
-6. **Gain ($G$)**: 16-bit signed fixed point ($dB \times 100$).
-7. **Pre-Scale Attenuation**: Master digital headroom trim ($dB$) to prevent $0\text{ dBFS}$ intersample clipping.
+A captured EQ command may therefore carry per-band fields such as:
 
----
+| Field | Plausible encoding |
+|---|---|
+| Band index | `0 … N-1` (10 bands on Tune 770NC, 5 on Tune 230NC) |
+| Filter type | peaking / low shelf / high shelf / pass |
+| Center frequency | 16- or 32-bit integer, Hz |
+| Q | 16-bit fixed point (e.g. Q × 1000) |
+| Gain | 16-bit signed fixed point (e.g. dB × 100) |
+| Pre-gain | master attenuation to avoid clipping |
 
-## 5. Software Safety Integration
+Changing one band by a known amount and diffing consecutive frames is the
+quickest way to locate each field. Treat every row above as a guess until a
+capture confirms it.
 
-Until real hardware responses validate the exact decompiled opcode, TuneDeck retains:
-1. `TUNEDECK_EXPERIMENTAL=1` hardware command gate.
-2. Digital headroom scaling calculation via `jblpc.dsp.calculate_preamp_headroom()`.
-3. Fully functional and animated UI simulation curves across CLI, TUI, and GUI.
+## 5. Until a format is confirmed
 
+TuneDeck keeps:
+
+1. The `TUNEDECK_EXPERIMENTAL=1` gate for all EQ and power-off commands.
+2. Headroom estimation via `jblpc.dsp.calculate_preamp_headroom()`.
+3. Full EQ simulation in the CLI, TUI, and GUI.
