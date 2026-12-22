@@ -105,7 +105,7 @@ class BatteryHistoryChart(QWidget):
             p.drawText(
                 QRectF(pad_l, pad_t, usable_w, usable_h),
                 Qt.AlignmentFlag.AlignCenter,
-                "Collecting battery telemetry — or inject a synthetic scenario below",
+                "Collecting battery telemetry — readings appear as the device reports them",
             )
             p.end()
             return
@@ -197,9 +197,8 @@ class MetricCard(SpotlightCardFrame):
 
 
 class HealthPanelWidget(QWidget):
-    """Displays battery wear, EFC cycles, discharge chart, and synthetic test scenarios."""
+    """Displays battery wear, EFC cycles, discharge chart, and charge history."""
 
-    synthetic_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -257,25 +256,6 @@ class HealthPanelWidget(QWidget):
         disc_layout.addWidget(self.note_lbl)
         self._layout.addWidget(self._disclaimer_box)
 
-        # Simulation Toolbar
-        sim_bar = QHBoxLayout()
-        sim_bar.setSpacing(8)
-        self._sim_lbl = QLabel("Synthetic Scenario:")
-        self._sim_lbl.setStyleSheet(f"font-size: 11px; color: {COLOR_TEXT_MUTED};")
-        sim_bar.addWidget(self._sim_lbl)
-
-        self.scenario_combo = QComboBox()
-        self.scenario_combo.addItems(["healthy", "degraded", "gaps", "clock_jumps"])
-        sim_bar.addWidget(self.scenario_combo)
-
-        gen_btn = QPushButton("Inject Test Data")
-        gen_btn.setObjectName("segmentedItem")
-        gen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        gen_btn.clicked.connect(self._on_inject_clicked)
-        sim_bar.addWidget(gen_btn)
-
-        sim_bar.addStretch()
-        self._layout.addLayout(sim_bar)
         self.apply_palette(self._pal)
 
     def apply_palette(self, pal: SidebarPalette) -> None:
@@ -292,10 +272,6 @@ class HealthPanelWidget(QWidget):
             f"border-left: 3px solid {pal.accent}; border-radius: 6px; }}"
         )
         self.note_lbl.setStyleSheet(f"font-size: 10px; color: {pal.text_secondary};")
-        self._sim_lbl.setStyleSheet(f"font-size: 11px; color: {pal.text_muted};")
-
-    def _on_inject_clicked(self):
-        self.synthetic_requested.emit(self.scenario_combo.currentText())
 
     def update_from_report(self, report: Optional[DeviceHealthReport], readings: Optional[list[dict]] = None):
         """Render metrics and chart from health report + raw reading timeline."""

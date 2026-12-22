@@ -21,7 +21,7 @@ from jblpc.protocol import (
     save_config,
 )
 from jblpc.models import DeviceProfile
-from jblpc.health import BatteryHealthTracker, generate_synthetic_history
+from jblpc.health import BatteryHealthTracker
 from jblpc.exceptions import UnsupportedCommandError
 
 
@@ -378,18 +378,6 @@ class GuiControllerBridge(QObject):
                 self.signals.error_occurred.emit(str(e))
             except Exception as e:
                 self.signals.error_occurred.emit(f"Power off failed: {e}")
-
-        self._spawn(_worker)
-
-    def generate_synthetic_history(self, scenario: str = "healthy"):
-        """Populate database with synthetic battery history for visualization."""
-        def _worker():
-            try:
-                device_id = self.controller.state.bt_address or self.controller.state.device_name
-                generate_synthetic_history(self.health_tracker, device_id, scenario=scenario, days=14)
-                self._update_health()
-            except Exception as e:
-                self.signals.error_occurred.emit(f"Failed to generate synthetic data: {e}")
 
         self._spawn(_worker)
 

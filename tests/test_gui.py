@@ -178,15 +178,17 @@ def test_speaker_mode_switch(gui_instance):
 
 
 def test_health_panel_synthetic_data(gui_instance, tmp_path):
-    """Test injecting synthetic battery history and updating the Health cards."""
+    """Health cards render a populated history (seeded by the test, not the app)."""
     win, bridge, qapp = gui_instance
 
     # Switch to temp DB to avoid polluting user DB
     bridge.health_tracker.db_path = tmp_path / "test_health.db"
     bridge.health_tracker._init_db()
 
-    # Generate synthetic history
-    bridge.generate_synthetic_history("healthy")
+    # Seed scripted history straight into the temp DB, then refresh the panel.
+    from tests.battery_history import generate_synthetic_history
+    generate_synthetic_history(bridge.health_tracker, bridge.controller.state.bt_address or bridge.controller.state.device_name)
+    bridge._update_health()
     t0 = time.time()
     while time.time() - t0 < 0.4:
         qapp.processEvents()

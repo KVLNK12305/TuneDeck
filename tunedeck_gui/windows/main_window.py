@@ -373,7 +373,6 @@ class MainWindow(QMainWindow):
         self.eq_widget.preset_selected.connect(self.bridge.set_eq_preset)
         self.eq_widget.save_requested.connect(self._on_save_shortcut)
 
-        self.health_panel.synthetic_requested.connect(self.bridge.generate_synthetic_history)
 
         self.bridge.signals.state_updated.connect(self._on_state_updated)
         self.bridge.signals.health_updated.connect(self._on_health_updated)

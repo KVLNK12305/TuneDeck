@@ -8,12 +8,12 @@ import pytest
 from pathlib import Path
 from jblpc.health import (
     BatteryHealthTracker,
-    generate_synthetic_history,
     ComponentHealth,
     DeviceHealthReport,
 )
 from jblpc.controller import HeadsetController, HeadsetState
 from jblpc.models import get_profile_by_id
+from tests.battery_history import generate_synthetic_history
 
 
 @pytest.mark.health
@@ -171,19 +171,6 @@ def test_corrupt_database_handling(isolated_env):
     health = tracker.get_component_health("dev1", "single")
     assert health.current_level == 80
     assert health.confidence == "low"
-
-
-@pytest.mark.health
-def test_simulator_emit_battery_history(isolated_env):
-    """Test simulator emit_battery_history method directly on HeadsetController."""
-    controller = HeadsetController(simulate=True, model_id="tune_770nc")
-    tracker = controller.emit_battery_history(scenario="healthy", days=7)
-
-    report = tracker.get_health_summary(controller.state.device_name)
-    assert "single" in report.components
-    comp = report.components["single"]
-    assert comp.readings_count > 10
-    assert comp.confidence in ("medium", "high")
 
 
 @pytest.mark.health
