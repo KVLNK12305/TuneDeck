@@ -42,6 +42,26 @@ class EQType(Enum):
     PARAMETRIC_5_BAND = "5_band"      # 5-band graphic/parametric EQ
     PARAMETRIC_10_BAND = "10_band"    # 10-band full EQ (Tune/Live/Tour)
 
+    @property
+    def band_count(self) -> int:
+        """Number of gain bands this EQ layout exposes (0 for NONE)."""
+        return _EQ_BAND_COUNTS[self]
+
+
+_EQ_BAND_COUNTS = {
+    EQType.NONE: 0,
+    EQType.SPEAKER_3_BAND: 3,
+    EQType.PARAMETRIC_5_BAND: 5,
+    EQType.PARAMETRIC_10_BAND: 10,
+}
+
+# Band labels shared by every profile of a given EQ layout. Profiles that use
+# a non-default layout must set eq_band_frequencies explicitly; __post_init__
+# rejects a profile whose label count disagrees with its eq_type.
+FREQS_5_BAND = ["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"]
+FREQS_3_BAND = ["Bass", "Mid", "Treble"]
+SPEAKER_PRESETS = ["Standard", "Bass Boost", "Voice", "Custom"]
+
 
 @dataclass
 class DeviceProfile:
@@ -79,13 +99,47 @@ class DeviceProfile:
     has_auracast: bool = False
     has_lightshow: bool = False
 
+    def __post_init__(self) -> None:
+        # Catch catalog typos at import time instead of as an IndexError deep
+        # inside an EQ slider: the label list *is* the band count everywhere.
+        if self.eq_type is EQType.NONE:
+            if self.eq_band_frequencies or self.eq_presets:
+                raise ValueError(
+                    f"{self.model_id}: eq_type NONE must not declare bands or presets"
+                )
+        elif len(self.eq_band_frequencies) != self.eq_type.band_count:
+            raise ValueError(
+                f"{self.model_id}: {self.eq_type.name} needs {self.eq_type.band_count} "
+                f"band labels, got {len(self.eq_band_frequencies)}"
+            )
+        if not 1 <= self.rfcomm_channel <= 30:
+            raise ValueError(f"{self.model_id}: RFCOMM channel {self.rfcomm_channel} out of range 1-30")
+        self._compiled_patterns = [re.compile(p, re.IGNORECASE) for p in self.name_patterns]
+
+    @property
+    def supports_eq(self) -> bool:
+        return self.eq_type is not EQType.NONE
+
+    @property
+    def has_noise_control(self) -> bool:
+        return self.has_anc or self.has_ambient_aware or self.has_talkthru
+
+    @property
+    def is_hardware_supported(self) -> bool:
+        """Whether TuneDeck can drive this model over Bluetooth (not just --sim)."""
+        return self.protocol_family is ProtocolFamily.AIROHA_RACE
+
+    @property
+    def support_label(self) -> str:
+        """Short label for model pickers: can TuneDeck control it, or only simulate it?"""
+        return "Hardware" if self.is_hardware_supported else "Simulator only"
+
     def matches_name(self, device_name: str) -> bool:
         """Check if a Bluetooth broadcast name matches this model."""
+        if not device_name:
+            return False
         clean_name = device_name.strip()
-        for pat in self.name_patterns:
-            if re.search(pat, clean_name, re.IGNORECASE):
-                return True
-        return False
+        return any(p.search(clean_name) for p in self._compiled_patterns)
 
 
 # ─── Pre-configured Device Catalog ──────────────────────────────────────────
@@ -267,7 +321,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -280,7 +334,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,  # Earbuds turn off in case
     ),
     DeviceProfile(
@@ -293,7 +347,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -319,7 +373,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -370,7 +424,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -461,7 +515,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -474,7 +528,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -487,7 +541,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
     DeviceProfile(
@@ -500,7 +554,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=True,
         has_talkthru=True,
         eq_type=EQType.PARAMETRIC_5_BAND,
-        eq_band_frequencies=["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"],
+        eq_band_frequencies=FREQS_5_BAND,
         has_power_off_command=False,
     ),
 
@@ -515,8 +569,8 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
-        eq_presets=["Standard", "Bass Boost", "Voice", "Custom"],
+        eq_band_frequencies=FREQS_3_BAND,
+        eq_presets=SPEAKER_PRESETS,
         has_partyboost=True,
     ),
     DeviceProfile(
@@ -529,8 +583,8 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
-        eq_presets=["Standard", "Bass Boost", "Voice", "Custom"],
+        eq_band_frequencies=FREQS_3_BAND,
+        eq_presets=SPEAKER_PRESETS,
         has_partyboost=True,
     ),
     DeviceProfile(
@@ -543,8 +597,8 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
-        eq_presets=["Standard", "Bass Boost", "Voice", "Custom"],
+        eq_band_frequencies=FREQS_3_BAND,
+        eq_presets=SPEAKER_PRESETS,
         has_partyboost=True,
         has_auracast=True,
     ),
@@ -558,8 +612,8 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
-        eq_presets=["Standard", "Bass Boost", "Voice", "Custom"],
+        eq_band_frequencies=FREQS_3_BAND,
+        eq_presets=SPEAKER_PRESETS,
         has_partyboost=True,
     ),
     DeviceProfile(
@@ -572,7 +626,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
+        eq_band_frequencies=FREQS_3_BAND,
         has_partyboost=True,
         has_lightshow=True,
     ),
@@ -588,7 +642,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
+        eq_band_frequencies=FREQS_3_BAND,
         has_lightshow=True,
     ),
     DeviceProfile(
@@ -601,7 +655,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
+        eq_band_frequencies=FREQS_3_BAND,
         has_lightshow=True,
     ),
     DeviceProfile(
@@ -614,7 +668,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
+        eq_band_frequencies=FREQS_3_BAND,
         has_auracast=True,
         has_lightshow=True,
     ),
@@ -628,7 +682,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_ambient_aware=False,
         has_talkthru=False,
         eq_type=EQType.SPEAKER_3_BAND,
-        eq_band_frequencies=["Bass", "Mid", "Treble"],
+        eq_band_frequencies=FREQS_3_BAND,
         has_auracast=True,
         has_lightshow=True,
     ),
@@ -659,6 +713,7 @@ GENERIC_TWS = DeviceProfile(
     has_ambient_aware=True,
     has_talkthru=True,
     eq_type=EQType.PARAMETRIC_5_BAND,
+    eq_band_frequencies=FREQS_5_BAND,
     has_power_off_command=False,
 )
 
@@ -672,8 +727,24 @@ GENERIC_SPEAKER = DeviceProfile(
     has_ambient_aware=False,
     has_talkthru=False,
     eq_type=EQType.SPEAKER_3_BAND,
+    eq_band_frequencies=FREQS_3_BAND,
+    eq_presets=SPEAKER_PRESETS,
     has_partyboost=True,
 )
+
+GENERIC_PROFILES: tuple[DeviceProfile, ...] = (GENERIC_HEADPHONES, GENERIC_TWS, GENERIC_SPEAKER)
+
+# Keyword heuristics for names that matched no catalog entry. A keyword must
+# not be glued to other letters (a bare substring test sent "JBL GOOD VIBES"
+# down the speaker path via "GO"), but digits may touch it: real names
+# include "Tune 125TWS" and "Buds2".
+def _keyword_hint(*words: str) -> "re.Pattern[str]":
+    return re.compile(r"(?<![A-Z])(" + "|".join(words) + r")(?![A-Z])", re.IGNORECASE)
+
+
+_TWS_HINT = _keyword_hint("TWS", "BUDS", "BEAM", "FLEX", "WAVE", "VIBE", "EARBUDS", "PEAK")
+_TWS_MODEL_NUMBER = re.compile(r"TUNE\s*[12]\d{2}NC", re.IGNORECASE)
+_SPEAKER_HINT = _keyword_hint("FLIP", "CHARGE", "XTREME", "BOOMBOX", "CLIP", "GO", "PULSE", "SPEAKER", "PARTYBOX")
 
 
 def get_profile_by_id(model_id: str) -> Optional[DeviceProfile]:
@@ -684,29 +755,49 @@ def get_profile_by_id(model_id: str) -> Optional[DeviceProfile]:
     return None
 
 
+def get_profile_by_display_name(display_name: str) -> Optional[DeviceProfile]:
+    """Exact (case-insensitive) lookup by the name shown in model pickers."""
+    wanted = (display_name or "").strip().lower()
+    for model in (*SUPPORTED_MODELS, *GENERIC_PROFILES):
+        if model.display_name.lower() == wanted:
+            return model
+    return None
+
+
+def resolve_profile(name_or_id: str) -> DeviceProfile:
+    """Resolve a user/UI supplied model reference to a profile.
+
+    Tries, in order: model_id, display name, then broadcast-name matching.
+    Display names need their own step because some (e.g. "JBL Wave / Vibe
+    Beam") are not valid broadcast names and would otherwise fall through to
+    a generic profile when picked from the GUI model selector.
+    """
+    return (
+        get_profile_by_id(name_or_id)
+        or get_profile_by_display_name(name_or_id)
+        or match_device_profile(name_or_id)
+    )
+
+
 def match_device_profile(device_name: str) -> DeviceProfile:
+    """Match a Bluetooth broadcast name to a catalog profile.
+
+    Catalog order matters: more specific names ("Tune Beam 2") are listed
+    before their prefixes ("Tune Beam"), which tests enforce. Names matching no
+    entry get a generic profile picked by keyword; anything without a hint
+    (including renamed devices found via Harman's vendor ID) is treated as
+    generic over-ear headphones, the most common Airoha RACE device.
     """
-    Intelligently match a Bluetooth device broadcast name to a known profile,
-    or fall back to a reasonable generic profile.
-    """
-    # 1. Exact catalog search
+    device_name = device_name or ""
     for model in SUPPORTED_MODELS:
         if model.matches_name(device_name):
             return model
 
-    # 2. Generic heuristics
-    name_upper = device_name.upper()
-    if any(k in name_upper for k in ["TWS", "BUDS", "BEAM", "FLEX", "WAVE", "VIBE", "EARBUDS"]) or re.search(
-        r"TUNE\s*(?:1|2)\d{2}NC", name_upper
-    ):
+    if _TWS_HINT.search(device_name) or _TWS_MODEL_NUMBER.search(device_name):
         return GENERIC_TWS
-    if any(k in name_upper for k in ["FLIP", "CHARGE", "XTREME", "BOOMBOX", "CLIP", "GO", "PULSE", "SPEAKER", "PARTYBOX"]):
+    if _SPEAKER_HINT.search(device_name):
         return GENERIC_SPEAKER
-    if "JBL" in name_upper:
-        return GENERIC_HEADPHONES
-
-    # Default to Tune 770NC if completely unknown
-    return SUPPORTED_MODELS[0]
+    return GENERIC_HEADPHONES
 
 
 def list_supported_models() -> list[DeviceProfile]:
