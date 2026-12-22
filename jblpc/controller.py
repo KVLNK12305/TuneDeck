@@ -36,6 +36,10 @@ from .protocol import (
     check_bluetooth_adapter_powered,
     get_system_battery_level,
     discover_race_rfcomm_channel,
+    find_race_rfcomm_channel,
+    get_cached_race_channel,
+    save_cached_race_channel,
+    summarize_race_scan,
     is_valid_mac,
     rfcomm_unsupported_reason,
 )
@@ -43,12 +47,10 @@ from .models import (
     DeviceProfile,
     DeviceCategory,
     BatteryScheme,
-    EQType,
     ProtocolFamily,
     match_device_profile,
-    get_profile_by_id,
+    resolve_profile,
     SUPPORTED_MODELS,
-    GENERIC_HEADPHONES,
 )
 from .exceptions import (
     ConfigError,
@@ -57,7 +59,7 @@ from .exceptions import (
     ConnectionError as JBLConnectionError,
     UnsupportedCommandError,
 )
-from .health import BatteryHealthTracker, generate_synthetic_history
+from .health import BatteryHealthTracker
 from .drivers import get_driver_for_profile, BaseDeviceDriver
 from .dsp import calculate_preamp_headroom
 
@@ -71,6 +73,58 @@ EXPERIMENTAL_HINT = (
     "this command uses an unverified protocol opcode; "
     "set TUNEDECK_EXPERIMENTAL=1 to send it anyway"
 )
+
+EQ_GAIN_LIMIT_DB = 12
+
+# Preset curves per band layout (dB per band, low to high). Keyed by band
+# count rather than EQType so a profile with custom labels still gets curves.
+PRESET_CURVES: dict[int, dict[EQPreset, list[int]]] = {
+    10: {
+        EQPreset.FLAT:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        EQPreset.JAZZ:  [4, 2, 0, 2, -2, -2, 0, 2, 3, 4],
+        EQPreset.VOCAL: [-2, 0, 2, 4, 4, 3, 2, 0, -1, -2],
+        EQPreset.BASS:  [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+        EQPreset.CLUB:  [4, 3, 2, 0, -2, -2, 0, 2, 3, 4],
+    },
+    5: {
+        EQPreset.FLAT:  [0, 0, 0, 0, 0],
+        EQPreset.JAZZ:  [3, 1, -1, 1, 3],
+        EQPreset.VOCAL: [-1, 2, 4, 2, -1],
+        EQPreset.BASS:  [5, 3, 0, 0, 0],
+        EQPreset.CLUB:  [3, 1, -1, 2, 3],
+    },
+    3: {
+        EQPreset.FLAT:  [0, 0, 0],
+        EQPreset.JAZZ:  [2, -1, 2],
+        EQPreset.VOCAL: [-2, 3, 0],
+        EQPreset.BASS:  [5, 1, -1],
+        EQPreset.CLUB:  [3, 0, 2],
+    },
+}
+
+# Order used by cycle_eq_preset (CUSTOM is reachable only by editing bands).
+PRESET_CYCLE = [EQPreset.FLAT, EQPreset.JAZZ, EQPreset.VOCAL, EQPreset.BASS, EQPreset.CLUB]
+
+
+def clamp_gain(value) -> int:
+    """Coerce one EQ band gain to an int within +/-EQ_GAIN_LIMIT_DB."""
+    return max(-EQ_GAIN_LIMIT_DB, min(EQ_GAIN_LIMIT_DB, int(value)))
+
+
+def supported_noise_modes(profile: DeviceProfile) -> list[NoiseMode]:
+    """Noise modes the profile can enter, in cycle order (OFF first).
+
+    Empty when the model has no noise control at all, in which case OFF is
+    not a meaningful command either.
+    """
+    modes = [
+        mode for mode, flag in (
+            (NoiseMode.ANC, profile.has_anc),
+            (NoiseMode.AMBIENT_AWARE, profile.has_ambient_aware),
+            (NoiseMode.TALKTHRU, profile.has_talkthru),
+        ) if flag
+    ]
+    return [NoiseMode.OFF, *modes] if modes else []
 
 
 @dataclass
@@ -87,7 +141,6 @@ class HeadsetState:
     device_name: str = "JBL Tune 770NC"
     firmware_version: str = "Unknown"
     bt_address: str = ""
-    signal_strength: int = 0
     profile: DeviceProfile = field(default_factory=lambda: SUPPORTED_MODELS[0])
     partyboost_active: bool = False
     protocol_verified: bool = False
@@ -95,16 +148,8 @@ class HeadsetState:
 
     @property
     def battery_icon(self) -> str:
-        if self.battery_level < 0:
-            return "🔋"
-        elif self.battery_level <= 10:
-            return "🪫"
-        elif self.battery_level <= 25:
-            return "🔋"
-        elif self.battery_level <= 75:
-            return "🔋"
-        else:
-            return "🔋"
+        """Low-battery glyph at 10% or below, the regular one otherwise (or unknown)."""
+        return "🪫" if 0 <= self.battery_level <= 10 else "🔋"
 
     @property
     def shows_tws_trio(self) -> bool:
@@ -186,7 +231,7 @@ class HeadsetController:
 
         profile = None
         if model_name:
-            profile = get_profile_by_id(model_name) or match_device_profile(model_name)
+            profile = resolve_profile(model_name)
         elif active_dev and active_dev.get("name"):
             profile = match_device_profile(active_dev["name"])
         else:
@@ -198,8 +243,8 @@ class HeadsetController:
             cfg = load_config()
             saved_bands = cfg.get("eq_bands")
             if saved_bands and len(saved_bands) == len(profile.eq_band_frequencies):
-                initial_bands = [max(-12, min(12, int(b))) for b in saved_bands]
-        except (ConfigError, ValueError, KeyError) as e:
+                initial_bands = [clamp_gain(b) for b in saved_bands]
+        except (ConfigError, ValueError, TypeError, KeyError) as e:
             initial_log.append(f"Using default EQ bands: {e}")
 
         self.state = HeadsetState(
@@ -209,6 +254,9 @@ class HeadsetController:
             eq_bands=initial_bands,
         )
         self._simulate = simulate
+        # Only auto-scan for the RACE channel on connections we own; an injected
+        # connection (tests, scripts) is used exactly as given.
+        self._auto_probe = connection is None
         self._connection: Optional[BluetoothConnection] = connection
         self._driver: Optional[BaseDeviceDriver] = None
         self._listeners: list[Callable[[HeadsetState], None]] = []
@@ -300,8 +348,8 @@ class HeadsetController:
 
             self.state.eq_preset = EQPreset.FLAT
             self.state.eq_bands = [0] * len(p.eq_band_frequencies)
-            self.state.firmware_version = "2.4.6 (sim)"
-            self.state.signal_strength = random.randint(75, 100)
+            # Firmware is not read on hardware either; don't invent a version.
+            self.state.firmware_version = "Unknown (simulation)"
             self.state.protocol_verified = True
             self.state.protocol_warning = ""
             self._add_log(f"✓ Connected to {p.display_name} (simulation)")
@@ -363,51 +411,64 @@ class HeadsetController:
                 channel=self.state.profile.rfcomm_channel,
             )
 
+        addr = self.state.bt_address
         if not self._connection.connected:
-            try:
-                sdp_ch = discover_race_rfcomm_channel(self.state.bt_address)
-                if sdp_ch is not None and sdp_ch != self._connection.channel:
-                    self._connection.channel = sdp_ch
-                    self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {sdp_ch}")
-            except Exception:
-                pass
+            cached = get_cached_race_channel(addr) if self._auto_probe else None
+            if cached is not None:
+                if cached != self._connection.channel:
+                    self._connection.channel = cached
+                    self._add_log(f"↺ Using remembered Airoha RACE channel {cached}")
+            else:
+                try:
+                    sdp_ch = discover_race_rfcomm_channel(addr)
+                    if sdp_ch is not None and sdp_ch != self._connection.channel:
+                        self._connection.channel = sdp_ch
+                        self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {sdp_ch}")
+                except Exception:
+                    pass
 
         success = self._connection.connect()
         if success:
-            self.state.connected = True
-            self.state.protocol_verified = False
-            self.state.protocol_warning = ""
             self._add_log(f"✓ RFCOMM connection established (ch {self._connection.channel})")
-            # Update device profile dynamically from device broadcast name if available
-            try:
-                for dev in find_jbl_devices():
-                    if dev.get("address", "").upper() == self.state.bt_address.upper():
-                        matched = match_device_profile(dev.get("name", ""))
-                        if matched and matched.model_id != self.state.profile.model_id:
-                            self.set_profile(matched)
-                        break
-            except Exception:
-                pass
-            # Drain initial unsolicited frames (headset pushes initial noise status immediately on connect)
-            try:
-                init_frames = self._connection.receive(timeout=0.8)
-                for f in init_frames:
-                    if f.noise_mode is not None:
-                        self.state.noise_mode = f.noise_mode
-                        self._add_log(f"🔇 Headset mode: {MODE_NAMES[f.noise_mode]}")
-            except Exception:
-                pass
-            self._query_battery()
-            self._query_noise_mode()
+            self._refresh_profile_from_broadcast()
+            self._prime_race_session()
+        first_channel = self._connection.channel
+        first_error = None if success else self._connection.last_error
+        verified = success and getattr(self._connection, "rx_frame_count", 0) > 0
 
-            rx_count = getattr(self._connection, "rx_frame_count", 0)
-            if rx_count > 0:
+        scan_summary = ""
+        if (
+            not verified
+            and self._auto_probe
+            and not (first_error or "").startswith("Permission denied")
+        ):
+            found, scan_summary = self._scan_for_race_channel(first_channel)
+            if found:
+                success = verified = True
+            elif success:
+                # Nothing better found: go back to the channel that did open.
+                self._connection.channel = first_channel
+                success = self._connection.connect()
+                if success:
+                    self._prime_race_session()
+
+        if success:
+            self.state.connected = True
+            if getattr(self._connection, "rx_frame_count", 0) > 0:
                 self.state.protocol_verified = True
                 self.state.protocol_warning = ""
+                if self._auto_probe:
+                    save_cached_race_channel(addr, self._connection.channel)
             else:
+                self.state.protocol_verified = False
+                ch = self._connection.channel
                 unparsed = getattr(self._connection, "unparsed_bytes_sample", b"")
-                ch = getattr(self._connection, "channel", self.state.profile.rfcomm_channel)
-                if unparsed:
+                if scan_summary:
+                    warn = (
+                        f"Connected on RFCOMM ch {ch}, but {self.state.profile.display_name} never replied "
+                        f"in the Airoha RACE protocol ({scan_summary}). Noise/EQ controls may not respond."
+                    )
+                elif unparsed:
                     hex_preview = unparsed[:16].hex(" ")
                     warn = (
                         f"Connected on RFCOMM ch {ch}, but device sent non-RACE bytes ({hex_preview}) — "
@@ -421,11 +482,74 @@ class HeadsetController:
                 self.state.protocol_warning = warn
                 self._add_log(f"⚠ {warn}")
         else:
-            self.last_error = self._connection.last_error or f"Failed to connect to {self.state.bt_address} via RFCOMM."
+            if scan_summary:
+                self.last_error = (
+                    f"Couldn't reach {self.state.profile.display_name} over the Airoha RACE protocol: "
+                    f"{scan_summary}. Noise/EQ control isn't available for this model yet."
+                )
+                if first_error:
+                    self._add_log(f"✗ ch {first_channel}: {first_error}")
+            else:
+                self.last_error = first_error or self._connection.last_error or (
+                    f"Failed to connect to {addr} via RFCOMM."
+                )
             self._add_log(f"✗ {self.last_error}")
 
         self._notify()
         return success
+
+    def _refresh_profile_from_broadcast(self) -> None:
+        """Re-match the profile from the device's broadcast name, if it is visible."""
+        try:
+            for dev in find_jbl_devices():
+                if dev.get("address", "").upper() == self.state.bt_address.upper():
+                    matched = match_device_profile(dev.get("name", ""))
+                    if matched and matched.model_id != self.state.profile.model_id:
+                        self.set_profile(matched)
+                    break
+        except Exception:
+            pass
+
+    def _prime_race_session(self) -> None:
+        """Drain the greeting frames and read initial state on a fresh RFCOMM session."""
+        try:
+            for f in self._connection.receive(timeout=0.8):
+                if f.noise_mode is not None:
+                    self.state.noise_mode = f.noise_mode
+                    self._add_log(f"🔇 Headset mode: {MODE_NAMES[f.noise_mode]}")
+        except Exception:
+            pass
+        self._query_battery()
+        self._query_noise_mode()
+
+    def _scan_for_race_channel(self, tried_channel: int) -> tuple[bool, str]:
+        """Find the RFCOMM channel that answers Airoha RACE and reconnect on it.
+
+        Returns (found, summary-of-failed-scan). On success the channel is
+        remembered so later connects skip the scan.
+        """
+        addr = self.state.bt_address
+        self._connection.disconnect()
+        self._add_log(
+            f"🔎 RFCOMM ch {tried_channel} did not answer Airoha RACE — scanning channels 1-30…"
+        )
+        try:
+            ch, results = find_race_rfcomm_channel(addr, skip=(tried_channel,))
+        except Exception as e:
+            return False, f"channel scan failed: {e}"
+
+        if ch is not None:
+            self._connection.channel = ch
+            if self._connection.connect():
+                self._prime_race_session()
+                if getattr(self._connection, "rx_frame_count", 0) > 0:
+                    self._add_log(f"✓ Airoha RACE found on RFCOMM ch {ch} (remembered for next time)")
+                    return True, ""
+                self._connection.disconnect()
+            return False, f"RFCOMM ch {ch} answered the scan but not the session"
+
+        save_cached_race_channel(addr, None)
+        return False, summarize_race_scan(results)
 
     def disconnect(self):
         """Disconnect from the headset."""
@@ -448,27 +572,10 @@ class HeadsetController:
         self.last_error = None
         p = self.state.profile
 
-        # Capability validation
-        if mode == NoiseMode.ANC and not p.has_anc:
-            self.last_error = f"ANC is not supported on {p.display_name}."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
-
-        if mode == NoiseMode.AMBIENT_AWARE and not p.has_ambient_aware:
-            self.last_error = f"Ambient Aware is not supported on {p.display_name}."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
-
-        if mode == NoiseMode.TALKTHRU and not p.has_talkthru:
-            self.last_error = f"TalkThru is not supported on {p.display_name}."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
-
-        if mode == NoiseMode.OFF and not (p.has_anc or p.has_ambient_aware or p.has_talkthru):
-            self.last_error = f"Noise control is not supported on {p.display_name}."
+        if mode not in supported_noise_modes(p):
+            # Name the requested mode; OFF only fails when there is no noise control at all.
+            what = "Noise control" if mode == NoiseMode.OFF else MODE_NAMES.get(mode, str(mode))
+            self.last_error = f"{what} is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             self._notify()
             return False
@@ -524,20 +631,11 @@ class HeadsetController:
     def cycle_noise_mode(self) -> Optional[NoiseMode]:
         """Cycle through supported noise modes."""
         p = self.state.profile
-        cycle = []
-        if p.has_anc:
-            cycle.append(NoiseMode.ANC)
-        if p.has_ambient_aware:
-            cycle.append(NoiseMode.AMBIENT_AWARE)
-        if p.has_talkthru:
-            cycle.append(NoiseMode.TALKTHRU)
-
+        cycle = supported_noise_modes(p)
         if not cycle:
             self.last_error = f"Noise control is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             return None
-
-        cycle.insert(0, NoiseMode.OFF)
 
         current_idx = cycle.index(self.state.noise_mode) if self.state.noise_mode in cycle else -1
         next_idx = (current_idx + 1) % len(cycle)
@@ -606,7 +704,7 @@ class HeadsetController:
         # (0x0403 / 0x0402 hit unverified PMU registers that can trigger firmware resets).
         if not experimental_commands_enabled():
             return
-        if not self._connection or not self.state.connected:
+        if not self._connection or not self._connection.connected:
             return
 
         frames = self._connection.send_and_receive(OP_BATTERY_PERCENTAGE, timeout=1.0)
@@ -626,8 +724,13 @@ class HeadsetController:
     # ─── Noise Query ─────────────────────────────────────────────────────
 
     def _query_noise_mode(self):
-        """Query current noise mode from headset."""
-        if not self._connection or not self.state.connected:
+        """Query current noise mode from headset.
+
+        Gated on the socket rather than state.connected: connect() calls this
+        while priming a fresh session, before it marks the device connected,
+        and the reply is what proves the channel speaks RACE.
+        """
+        if not self._connection or not self._connection.connected:
             return
 
         frames = self._connection.send_and_receive(
@@ -645,41 +748,15 @@ class HeadsetController:
     def _preset_bands_for_profile(profile: DeviceProfile, preset: EQPreset) -> list[int]:
         """Return default band gains matching a preset for the profile's band count."""
         num_bands = len(profile.eq_band_frequencies)
-        if num_bands == 10:
-            curves = {
-                EQPreset.FLAT:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                EQPreset.JAZZ:  [4, 2, 0, 2, -2, -2, 0, 2, 3, 4],
-                EQPreset.VOCAL: [-2, 0, 2, 4, 4, 3, 2, 0, -1, -2],
-                EQPreset.BASS:  [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
-                EQPreset.CLUB:  [4, 3, 2, 0, -2, -2, 0, 2, 3, 4],
-            }
-            return list(curves.get(preset, [0] * 10))
-        if num_bands == 5:
-            curves = {
-                EQPreset.FLAT:  [0, 0, 0, 0, 0],
-                EQPreset.JAZZ:  [3, 1, -1, 1, 3],
-                EQPreset.VOCAL: [-1, 2, 4, 2, -1],
-                EQPreset.BASS:  [5, 3, 0, 0, 0],
-                EQPreset.CLUB:  [3, 1, -1, 2, 3],
-            }
-            return list(curves.get(preset, [0] * 5))
-        if num_bands == 3:
-            curves = {
-                EQPreset.FLAT:  [0, 0, 0],
-                EQPreset.JAZZ:  [2, -1, 2],
-                EQPreset.VOCAL: [-2, 3, 0],
-                EQPreset.BASS:  [5, 1, -1],
-                EQPreset.CLUB:  [3, 0, 2],
-            }
-            return list(curves.get(preset, [0] * 3))
-        return [0] * num_bands
+        curve = PRESET_CURVES.get(num_bands, {}).get(preset)
+        return list(curve) if curve else [0] * num_bands
 
     def set_eq_preset(self, preset: EQPreset) -> bool:
         """Set an EQ preset."""
         self.last_error = None
         p = self.state.profile
 
-        if p.eq_type == EQType.NONE or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.last_error = f"Equalizer is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             self._notify()
@@ -723,21 +800,14 @@ class HeadsetController:
     def cycle_eq_preset(self) -> Optional[EQPreset]:
         """Cycle through standard EQ presets (Flat -> Jazz -> Vocal -> Bass -> Club)."""
         p = self.state.profile
-        if p.eq_type == EQType.NONE or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.last_error = f"Equalizer is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             return None
 
-        cycle = [
-            EQPreset.FLAT,
-            EQPreset.JAZZ,
-            EQPreset.VOCAL,
-            EQPreset.BASS,
-            EQPreset.CLUB,
-        ]
+        cycle = PRESET_CYCLE
         current_idx = cycle.index(self.state.eq_preset) if self.state.eq_preset in cycle else -1
-        next_idx = (current_idx + 1) % len(cycle)
-        next_preset = cycle[next_idx]
+        next_preset = cycle[(current_idx + 1) % len(cycle)]
         if self.set_eq_preset(next_preset):
             return next_preset
         return None
@@ -747,7 +817,7 @@ class HeadsetController:
         self.last_error = None
         p = self.state.profile
 
-        if p.eq_type == EQType.NONE or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.last_error = f"Equalizer is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             return False
@@ -758,7 +828,12 @@ class HeadsetController:
             self._add_log(f"✗ {self.last_error}")
             return False
 
-        bands = [max(-12, min(12, int(b))) for b in bands]
+        try:
+            bands = [clamp_gain(b) for b in bands]
+        except (TypeError, ValueError):
+            self.last_error = f"EQ band gains must be numbers (got {bands!r})."
+            self._add_log(f"✗ {self.last_error}")
+            return False
 
         if self._simulate:
             self.state.eq_bands = bands
@@ -779,6 +854,7 @@ class HeadsetController:
             self._notify()
             return False
 
+        # UNVERIFIED layout: [band count, gain0, gain1, ...], gains as int8 two's complement.
         payload = bytes([len(bands)] + [b & 0xFF for b in bands])
         success = self._connection.send_command(OP_EQ_SET, payload)
         if success:
@@ -794,14 +870,14 @@ class HeadsetController:
             return False
 
     def save_eq_to_config(self) -> bool:
-        """Persist active EQ preset and band levels to ~/.config/jblpc/config.json."""
+        """Persist active EQ preset and band levels to the user's config.json."""
         self.last_error = None
         try:
             cfg = load_config()
             cfg["eq_bands"] = list(self.state.eq_bands)
             cfg["eq_preset"] = self.state.eq_preset_name
             save_config(cfg)
-            self._add_log(f"💾 Equalizer curve saved to config.json")
+            self._add_log("💾 Equalizer curve saved to config.json")
             return True
         except Exception as e:
             self.last_error = f"Failed to save EQ configuration: {e}"
@@ -861,19 +937,6 @@ class HeadsetController:
         if tracker is None:
             tracker = BatteryHealthTracker()
         return tracker.log_state(self.state)
-
-    def emit_battery_history(
-        self,
-        scenario: str = "healthy",
-        days: int = 14,
-        tracker: Optional[BatteryHealthTracker] = None,
-    ) -> BatteryHealthTracker:
-        """Scripted battery history generator for simulator testing."""
-        if tracker is None:
-            tracker = BatteryHealthTracker()
-        device_id = self.state.bt_address or self.state.device_name
-        generate_synthetic_history(tracker, device_id, scenario=scenario, days=days)
-        return tracker
 
     # ─── Device Info ─────────────────────────────────────────────────────
 
