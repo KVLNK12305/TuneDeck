@@ -344,7 +344,7 @@ class EQWidget(Static):
     def update_capabilities(self, profile):
         """Update visible EQ band sliders and presets per model capability."""
         freqs = profile.eq_band_frequencies
-        has_eq = (profile.eq_type.value != "none" and bool(freqs))
+        has_eq = profile.supports_eq
 
         try:
             bands_container = self.query_one("#eq-bands-container", Horizontal)
@@ -411,7 +411,7 @@ class EQWidget(Static):
             header = self.query_one("#eq-header", Static)
         except NoMatches:
             return
-        if not self.controller.state.profile.eq_band_frequencies or self.controller.state.profile.eq_type.value == "none":
+        if not self.controller.state.profile.supports_eq:
             header.update(Text.from_markup(
                 "[bold #FF6600]🎚️ EQUALIZER[/]  [dim]» Not supported[/]"
             ))
@@ -441,7 +441,7 @@ class EQWidget(Static):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             return
         preset_map = {
             "eq-flat": EQPreset.FLAT,
@@ -953,7 +953,7 @@ class JBLPcApp(App):
 
     def action_eq_gain_up(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         try:
@@ -964,7 +964,7 @@ class JBLPcApp(App):
 
     def action_eq_gain_down(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         try:
@@ -975,7 +975,7 @@ class JBLPcApp(App):
 
     def action_eq_band_prev(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         try:
@@ -986,7 +986,7 @@ class JBLPcApp(App):
 
     def action_eq_band_next(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         try:
@@ -997,7 +997,7 @@ class JBLPcApp(App):
 
     def action_save_eq(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         success = self.controller.save_eq_to_config()
@@ -1015,7 +1015,7 @@ class JBLPcApp(App):
 
     def action_cycle_eq(self):
         p = self.controller.state.profile
-        if p.eq_type.value == "none" or not p.eq_band_frequencies:
+        if not p.supports_eq:
             self.notify("Equalizer is not supported on this model.", severity="warning")
             return
         self.controller.cycle_eq_preset()

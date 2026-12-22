@@ -25,6 +25,9 @@ from .protocol import (
     find_jbl_devices,
     inspect_bluetooth_services,
     probe_rfcomm_channels,
+    save_cached_race_channel,
+    summarize_race_scan,
+    RFCOMM_MAX_CHANNEL,
     is_valid_mac,
 )
 from .models import list_supported_models
@@ -126,6 +129,7 @@ def cmd_models(controller: HeadsetController) -> int:
     table.add_column("ANC", style="green")
     table.add_column("EQ System", style="magenta")
     table.add_column("Battery Scheme", style="blue")
+    table.add_column("Control")
 
     for m in models:
         anc_str = "✓ Yes" if m.has_anc else "[dim]No[/]"
@@ -136,9 +140,14 @@ def cmd_models(controller: HeadsetController) -> int:
             anc_str,
             m.eq_type.value,
             "L/R/Case" if m.battery_scheme.value == "tws_trio" else "Single",
+            "[green]Hardware[/]" if m.is_hardware_supported else "[yellow]Simulator only[/]",
         )
     console.print(table)
-    console.print(f"[dim]Total cataloged models: {len(models)} · Automatic fallback enabled for uncataloged JBL devices[/]")
+    hw = sum(1 for m in models if m.is_hardware_supported)
+    console.print(
+        f"[dim]{len(models)} cataloged models · {hw} controllable over Bluetooth · "
+        f"{len(models) - hw} simulator only (--sim) · unknown JBL names fall back to a generic profile[/]"
+    )
     return 0
 
 
@@ -285,7 +294,8 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
         conn_tag = "[green]connected[/]" if dev.get("connected") else "[dim]paired[/]"
         console.print(f"  • [bold white]{name}[/] ({addr}) [{conn_tag}]")
 
-    target = devices[0]
+    # Diagnose the device that is actually connected, not just the first paired one.
+    target = next((d for d in devices if d.get("connected")), devices[0])
     services = inspect_bluetooth_services(target["address"])
     if services.get("race_channel"):
         console.print(f"  [cyan]SDP Airoha RACE channel:[/] {services['race_channel']}")
@@ -294,7 +304,7 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
 
     probe_results: list[dict] = []
     if probe:
-        console.print("\n[bold #FF6600]🔎 Probing RFCOMM channels (this takes ~10-15s)...[/]")
+        console.print(f"\n[bold #FF6600]🔎 Probing RFCOMM channels 1-{RFCOMM_MAX_CHANNEL} (this takes up to ~30s)...[/]")
         probe_results = probe_rfcomm_channels(target["address"])
         race_hits = [r for r in probe_results if r.get("race_responded")]
         raw_hits = [r for r in probe_results if r.get("status") == "open" and (r.get("unsolicited_hex") or r.get("race_probe_hex")) and not r.get("race_responded")]
@@ -308,13 +318,17 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
 
         if race_hits:
             ch_list = ", ".join(str(r["channel"]) for r in race_hits)
+            save_cached_race_channel(target["address"], race_hits[0]["channel"])
             console.print(f"\n[green]✓ Airoha RACE responded on RFCOMM channel(s): {ch_list}[/]")
+            console.print(f"[green]  Saved ch {race_hits[0]['channel']} for this device; 'tunedeck' will use it on the next connect.[/]")
         elif raw_hits:
-            console.print("\n[yellow]⚠ Device replied with non-RACE protocol bytes (likely newer JBL/Qualcomm/BES protocol, not Airoha RACE).[/]")
+            console.print(f"\n[yellow]⚠ {target['name']} does not speak Airoha RACE over RFCOMM: {summarize_race_scan(probe_results)}.[/]")
+            console.print("[yellow]  It replied with a different protocol, so noise/EQ control isn't supported for this model yet.[/]")
         elif open_silent:
-            console.print("\n[yellow]⚠ RFCOMM channel(s) opened but returned 0 bytes — this model may require BLE GATT or a different handshake opcode.[/]")
+            console.print(f"\n[yellow]⚠ {target['name']} does not speak Airoha RACE over RFCOMM: {summarize_race_scan(probe_results)}.[/]")
+            console.print("[yellow]  Noise/EQ control isn't supported for this model yet. Battery is still read from the OS.[/]")
         else:
-            console.print("\n[yellow]⚠ No scanned RFCOMM channels accepted a connection (device may be disconnected or BLE-only).[/]")
+            console.print("\n[yellow]⚠ No RFCOMM channel accepted a connection. Make sure the device is connected (not only paired) and try again.[/]")
     else:
         console.print("[dim]Tip: run 'tunedeck cli diagnose --probe' while headphones/earbuds are connected to scan RFCOMM channels & capture raw responses.[/]")
 
@@ -334,7 +348,6 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
         with open(dump_file, "w", encoding="utf-8") as f:
             json.dump(dump_data, f, indent=2)
         console.print(f"\n[green]✓ Diagnostic dump exported to:[/] [bold]{dump_file}[/]")
-        console.print("[dim]Share this JSON file on GitHub so we can add exact channel/protocol support for your model.[/]")
         return 0
     except OSError as e:
         console.print(f"[red]Error saving dump:[/] {e}")
@@ -470,7 +483,7 @@ def cmd_eq(controller: HeadsetController, args: list[str], json_output: bool = F
         return 1
 
     p = controller.state.profile
-    if p.eq_type.value == "none" or not p.eq_band_frequencies:
+    if not p.supports_eq:
         console.print(f"[red]✗ Error:[/] Equalizer is not supported on {p.display_name}.")
         return 1
 
