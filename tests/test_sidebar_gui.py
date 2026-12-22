@@ -341,3 +341,195 @@ def test_sidebar_non_hyprland_wayland_uses_window_flag_and_no_fade(qapp, tmp_pat
     finally:
         win.close()
         bridge.shutdown()
+
+
+# ── Deck geometry & state across reload / customize (regressions) ───────────
+#
+# Reload and customize rebuild the tile grid while the deck is visible. Qt only
+# shows widgets added to a visible layout on the next event-loop pass, so the
+# deck used to measure itself too early: Reload collapsed it to the 240 px floor
+# (sliders overlapping, tiles cut off) and leaving customize mode kept the
+# taller customize height.
+
+
+@pytest.fixture
+def shown_deck(qapp, isolated_env, tmp_path):
+    from PySide6.QtTest import QTest
+
+    lua_path = tmp_path / "init.lua"
+    ensure_default_lua_config(lua_path)
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
+    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=lua_path), daemon_mode=True)
+    win._animations_enabled = lambda: False  # assert final geometry, not tween frames
+    bridge.controller.connect()
+    win._on_state_updated(bridge.controller.state)
+    win.show()
+    QTest.qWait(50)
+
+    def settle():
+        QTest.qWait(50)
+        return win.height(), max(240, win._root.sizeHint().height())
+
+    yield win, settle
+    win._closing = True
+    win.close()
+
+
+def test_reload_keeps_deck_sized_to_content(shown_deck):
+    win, settle = shown_deck
+    height, want = settle()
+    assert height == want
+    for _ in range(3):
+        win._btn_reload.click()
+        height, after = settle()
+        assert after == want, "reload must not change the content"
+        assert height == want, f"deck collapsed to {height}px after reload (content needs {want}px)"
+
+
+def test_customize_toggle_grows_then_restores_height(shown_deck):
+    win, settle = shown_deck
+    base, _ = settle()
+    win._btn_customize.setChecked(True)
+    grown, want = settle()
+    assert grown == want and grown > base  # customize bar adds a row
+    win._btn_reload.click()                # reload while customizing
+    assert settle()[0] == grown
+    win._btn_customize.setChecked(False)
+    assert settle()[0] == base, "leaving customize mode must drop the extra height"
+
+
+def test_lua_slider_value_survives_reload(shown_deck):
+    win, settle = shown_deck
+
+    def cap_slider():
+        return next(w for w in win._action_widgets if getattr(w, "action_id", None) == "safe_cap")
+
+    assert cap_slider().value() == 65  # script default on first build
+    win._on_lua_slider_committed("safe_cap", 40)
+    win._btn_reload.click()
+    settle()
+    assert cap_slider().value() == 40
+    win._btn_customize.setChecked(True)
+    settle()
+    assert cap_slider().value() == 40
+
+
+def test_hidden_controls_are_dimmed_in_customize_mode(shown_deck):
+    win, settle = shown_deck
+    win.lua.update_ui_override(action_id="quick_chat", icon="chat", label="Quick Chat", subtitle="", hidden=True)
+    win.reload_lua()
+    settle()
+    assert "quick_chat" not in [w.action_id for w in win._action_widgets]  # hidden outside customize
+
+    win._btn_customize.setChecked(True)
+    settle()
+    tiles = {w.action_id: w for w in win._action_widgets}
+    assert tiles["quick_chat"].graphicsEffect() is not None
+    assert tiles["quick_chat"].graphicsEffect().opacity() < 1
+    assert tiles["focus_anc"].graphicsEffect() is None
+
+
+@pytest.mark.parametrize("anchor, expect_shift", [("bottom-left", True), ("bottom-right", True), ("left", False)])
+def test_hyprland_deck_growth_keeps_bottom_edge(shown_deck, monkeypatch, anchor, expect_shift):
+    import tunedeck_gui.windows.sidebar_window as sw
+
+    win, settle = shown_deck
+    moves = []
+    monkeypatch.setattr(sw, "move_window_relative", lambda dx, dy, title: moves.append((dx, dy, title)))
+    monkeypatch.setattr(SidebarWindow, "_is_hyprland_wayland", staticmethod(lambda: True))
+    win.lua_snapshot.sidebar.anchor = anchor
+
+    base, _ = settle()
+    win._btn_customize.setChecked(True)
+    grown, _ = settle()
+    win._btn_customize.setChecked(False)
+    settle()
+
+    if expect_shift:
+        # Grow -> shift up by the delta; shrink back -> shift down by the same delta.
+        assert moves == [(0, base - grown, "TuneDeck Sidebar"), (0, grown - base, "TuneDeck Sidebar")]
+    else:
+        assert moves == []
+
+
+# ── Duplicate daemon launches (systemd restart loop regression) ─────────────
+#
+# A second `tunedeck-sidebar --daemon` used to send "reclaim", which reloads
+# init.lua and rebuilds every tile; the shipped unit's Restart=always relaunched
+# that duplicate every 2 s, so a running deck was rebuilt mid-interaction.
+
+
+def _wait_for(cond, timeout_ms: int = 3000) -> bool:
+    """Pump the Qt loop until ``cond()`` is truthy (PySide6 lacks QTest.qWaitFor)."""
+    import time
+
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        QTest.qWait(10)
+    return bool(cond())
+
+
+def test_duplicate_daemon_sends_cheap_reconnect_and_exits_zero(monkeypatch):
+    import tunedeck_gui.sidebar_main as sm
+
+    sent = []
+    monkeypatch.setattr(sm, "send_ipc_command", lambda cmd, sock=None: sent.append(cmd) or True)
+    monkeypatch.setattr(sm, "create_application", lambda: pytest.fail("duplicate daemon must not start a GUI"))
+    assert sm.main(["--daemon"]) == 0  # 0 => Restart=on-failure does not relaunch
+    assert sent == ["reconnect"]
+
+
+def test_reconnect_ipc_never_reloads_lua(shown_deck, monkeypatch, tmp_path):
+    import tunedeck_gui.sidebar_main as sm
+    from PySide6.QtTest import QTest
+
+    win, settle = shown_deck
+    reloads, probes = [], []
+    monkeypatch.setattr(win, "reload_lua", lambda: reloads.append(1))
+    monkeypatch.setattr(win.bridge, "probe_and_connect_async", lambda: probes.append(1))
+    monkeypatch.setattr(win.bridge, "simulate", False)
+    monkeypatch.setattr(type(win.bridge.controller), "connected", property(lambda self: False))
+
+    port_file = tmp_path / "deck.sock"  # never the user's live deck socket
+    srv = sm._start_ipc_server(win, port_file)
+    try:
+        for _ in range(5):  # a restart loop hammering the socket
+            assert sm.send_ipc_command("reconnect", port_file) is True
+        assert _wait_for(lambda: probes), "reconnect command never dispatched"
+        QTest.qWait(200)  # let the remaining commands drain through the dispatcher
+    finally:
+        win._ipc_stop.set()
+        srv.close()
+    assert reloads == []
+    assert len(probes) == 1, "reconnects share the hotplug rate limit"
+
+
+def test_reconnect_is_noop_when_connected(shown_deck, monkeypatch):
+    win, _ = shown_deck
+    probes = []
+    monkeypatch.setattr(win.bridge, "probe_and_connect_async", lambda: probes.append(1))
+    monkeypatch.setattr(win.bridge, "simulate", False)
+    win.ensure_connected()  # sim controller is connected by the fixture
+    assert probes == []
+
+
+def test_reload_ipc_reloads_lua(shown_deck, monkeypatch, tmp_path):
+    import tunedeck_gui.sidebar_main as sm
+    from PySide6.QtTest import QTest
+
+    win, _ = shown_deck
+    reloads = []
+    monkeypatch.setattr(win, "reload_lua", lambda: reloads.append(1))
+    port_file = tmp_path / "deck.sock"  # never the user's live deck socket
+    srv = sm._start_ipc_server(win, port_file)
+    try:
+        assert sm.send_ipc_command("reload", port_file) is True
+        assert _wait_for(lambda: reloads), "reload command never dispatched"
+    finally:
+        win._ipc_stop.set()
+        srv.close()
+    assert reloads == [1]
