@@ -62,8 +62,10 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(data_dir))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime_dir))
 
-    # Also clear JBL_BD by default so tests don't pick up ambient system settings
-    monkeypatch.delenv("JBL_BD", raising=False)
+    # Clear every TuneDeck env knob so a developer's shell (an exported
+    # address, or experimental opcodes enabled) cannot change test outcomes.
+    for var in ("JBL_BD", "TUNEDECK_BD", "TUNEDECK_EXPERIMENTAL", "XDG_STATE_HOME", "XDG_CACHE_HOME", "APPDATA"):
+        monkeypatch.delenv(var, raising=False)
 
     return {
         "home": home,
@@ -156,3 +158,91 @@ class FakeBluetoothConnection(BluetoothConnection):
         self._sock = self.fake_socket
         self.fake_socket._connected = True
         return True
+
+
+class FakeRaceHeadset:
+    """Socket double that behaves like an Airoha RACE headset at the frame level.
+
+    Unlike FakeRFCOMMSocket (a scripted byte queue whose idle recv() reports
+    EOF), this one stays open when idle (recv times out, as a real socket
+    does) and answers each request frame it is sent:
+
+    - OP_NOISE_GET  -> 0x5B response carrying the current mode
+    - OP_NOISE_SET  -> 0x5C notification echoing the new mode
+    - anything else -> silence (unverified opcodes are never acknowledged)
+
+    `greeting=True` pushes one unsolicited noise notification on connect,
+    which some firmware does and some does not; code must work either way.
+    """
+
+    def __init__(self, mode: int = 0x01, greeting: bool = False, answers: bool = True):
+        self.mode = mode
+        self.answers = answers
+        self.sent: list[bytes] = []
+        self.closed = False
+        self._pending: list[bytes] = [self._noise_frame(0x5C)] if greeting else []
+
+    def _noise_frame(self, frame_type: int) -> bytes:
+        import struct
+        from jblpc.protocol import OP_NOISE_GET
+        body = struct.pack("<H", OP_NOISE_GET) + bytes([0x05, 0x00, 0x00, self.mode])
+        return struct.pack("<BBH", 0x05, frame_type, len(body)) + body
+
+    def settimeout(self, timeout):
+        pass
+
+    def sendall(self, data: bytes):
+        import struct
+        from jblpc.protocol import NOISE_SETTERS, OP_NOISE_GET, OP_NOISE_SET
+        if self.closed:
+            raise BrokenPipeError("closed")
+        self.sent.append(bytes(data))
+        if not self.answers or len(data) < 6:
+            return
+        opcode = struct.unpack_from("<H", data, 4)[0]
+        payload = bytes(data[6:])
+        if opcode == OP_NOISE_GET:
+            self._pending.append(self._noise_frame(0x5B))
+        elif opcode == OP_NOISE_SET:
+            for mode, setter in NOISE_SETTERS.items():
+                if payload == setter:
+                    self.mode = int(mode)
+                    self._pending.append(self._noise_frame(0x5C))
+
+    def recv(self, bufsize: int = 4096) -> bytes:
+        import socket as _socket
+        if self.closed:
+            return b""
+        if self._pending:
+            return self._pending.pop(0)
+        raise _socket.timeout("timed out")
+
+    def close(self):
+        self.closed = True
+
+    def sent_opcodes(self) -> list[int]:
+        import struct
+        return [struct.unpack_from("<H", f, 4)[0] for f in self.sent if len(f) >= 6]
+
+
+class HeadsetConnection(BluetoothConnection):
+    """BluetoothConnection that dials a FakeRaceHeadset instead of a real socket."""
+
+    def __init__(self, address: str = "AA:BB:CC:DD:EE:FF", channel: int = 21, headset: Optional[FakeRaceHeadset] = None):
+        super().__init__(address=address, channel=channel)
+        self.headset = headset or FakeRaceHeadset()
+        self.connect_calls = 0
+
+    def connect(self, timeout: float = 5.0) -> bool:
+        if self.connected:
+            return True
+        self.connect_calls += 1
+        self.headset.closed = False
+        self._sock = self.headset
+        self._buffer = b""
+        self.rx_frame_count = 0
+        return True
+
+    def receive(self, timeout: float = 2.0):
+        # The fake replies synchronously, so a long wait only burns test time.
+        return super().receive(timeout=min(timeout, 0.05))
