@@ -53,10 +53,20 @@ MAC_REGEX = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$")
 
 
 def is_valid_mac(address: str) -> bool:
-    """Validate Bluetooth MAC address format (XX:XX:XX:XX:XX:XX)."""
+    """Validate Bluetooth MAC address format (XX:XX:XX:XX:XX:XX or XX-XX-...).
+
+    Every function that passes an address to an external tool (bluetoothctl,
+    sdptool, PowerShell) must check this first: the PowerShell helpers embed
+    the address in a script string, so an unchecked value is code injection.
+    """
     if not address or not isinstance(address, str):
         return False
     return bool(MAC_REGEX.match(address.strip()))
+
+
+def normalize_mac(address: str) -> str:
+    """Canonical upper-case, colon-separated form used as a cache/config key."""
+    return (address or "").strip().upper().replace("-", ":")
 
 
 def get_config_dir() -> Path:
@@ -254,58 +264,79 @@ def parse_frames(buf: bytes) -> tuple[list[Frame], bytes]:
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
+def _env_bluetooth_address() -> str:
+    """Per-session address override from TUNEDECK_BD (or legacy JBL_BD)."""
+    return (os.environ.get("TUNEDECK_BD") or os.environ.get("JBL_BD") or "").strip()
+
+
+def _read_file_config(config_file: Path) -> dict:
+    """Parse config.json; {} when absent. Raises ConfigError when unusable."""
+    if not config_file.exists():
+        return {}
+    try:
+        content = config_file.read_text(encoding="utf-8")
+        if not content.strip():
+            raise ConfigError(f"Configuration file {config_file} is empty.")
+        file_config = json.loads(content)
+        if not isinstance(file_config, dict):
+            raise ConfigError(f"Configuration in {config_file} must be a JSON object.")
+        return file_config
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"Corrupt configuration file {config_file}: {e}") from e
+    except OSError as e:
+        raise ConfigError(f"Cannot read configuration file {config_file}: {e}") from e
+
+
 def load_config() -> dict:
     """
-    Load configuration from file or environment.
+    Load configuration from file, with the environment address override applied.
     Raises ConfigError if config.json is corrupt, empty, or unreadable.
     """
     config = {
         "bluetooth_address": "",
-        "rfcomm_channel": 21,
+        "rfcomm_channel": RFCOMM_CHANNEL,
         "auto_connect": True,
-        "eq_bands": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "eq_bands": [0] * 10,
     }
+    config.update(_read_file_config(get_config_file()))
 
-    env_addr = (os.environ.get("TUNEDECK_BD") or os.environ.get("JBL_BD") or "").strip()
+    env_addr = _env_bluetooth_address()
     if env_addr:
         config["bluetooth_address"] = env_addr
-
-    config_file = get_config_file()
-    if not config_file.exists():
-        alt = get_config_dir().parent / "tunedeck" / "config.json"
-        if alt.exists():
-            config_file = alt
-
-    if config_file.exists():
-        try:
-            content = config_file.read_text(encoding="utf-8")
-            if not content.strip():
-                raise ConfigError(f"Configuration file {config_file} is empty.")
-            file_config = json.loads(content)
-            if not isinstance(file_config, dict):
-                raise ConfigError(f"Configuration in {config_file} must be a JSON object.")
-            config.update(file_config)
-        except json.JSONDecodeError as e:
-            raise ConfigError(f"Corrupt configuration file {config_file}: {e}") from e
-        except OSError as e:
-            raise ConfigError(f"Cannot read configuration file {config_file}: {e}") from e
-
-    # Environment variable takes precedence
-    if env_addr:
-        config["bluetooth_address"] = env_addr
-
     return config
 
 
 def save_config(config: dict):
-    """Save configuration to file."""
+    """Save configuration to file atomically.
+
+    Callers do read-modify-write with load_config(), so the dict they pass
+    back carries the TUNEDECK_BD/JBL_BD override; that is a per-session
+    setting and must not be persisted over the user's saved address.
+    The file is written to a temp file and renamed into place so a crash
+    mid-write cannot leave a truncated config that breaks every later load.
+    """
     config_dir = get_config_dir()
     config_file = get_config_file()
+    to_write = dict(config)
+    env_addr = _env_bluetooth_address()
+    if env_addr and to_write.get("bluetooth_address") == env_addr:
+        try:
+            on_disk = _read_file_config(config_file)
+        except ConfigError:
+            on_disk = {}
+        to_write["bluetooth_address"] = on_disk.get("bluetooth_address", "")
+
+    tmp_file = config_file.with_name(f".{config_file.name}.{os.getpid()}.tmp")
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
-        with open(config_file, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2)
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            json.dump(to_write, f, indent=2)
+        os.replace(tmp_file, config_file)
     except OSError as e:
+        try:
+            tmp_file.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise ConfigError(f"Cannot write configuration file {config_file}: {e}") from e
 
 
@@ -847,7 +878,7 @@ def get_active_jbl_device() -> Optional[dict]:
 
 def check_device_connected(address: str) -> bool:
     """Check if a Bluetooth device is currently connected."""
-    if not address:
+    if not is_valid_mac(address):
         return False
     if sys.platform == "win32":
         try:
@@ -905,7 +936,7 @@ def check_device_connected(address: str) -> bool:
 
 def check_device_paired(address: str) -> bool:
     """Check if a Bluetooth device is paired."""
-    if not address:
+    if not is_valid_mac(address):
         return False
     if sys.platform == "win32":
         try:
@@ -1077,9 +1108,27 @@ def _parse_sdptool_services(sdp_stdout: str) -> list[dict]:
     return services
 
 
+_RACE_SERVICE_NAME = re.compile(r"airoha|\brace\b", re.IGNORECASE)
+
+
+def race_channel_from_services(services: list[dict]) -> Optional[int]:
+    """RFCOMM channel of the first SDP record that looks like Airoha RACE.
+
+    A record qualifies by the RACE service UUID or by a service name naming
+    Airoha/RACE as a whole word ("race" as a substring also hits names like
+    "Trace Logger").
+    """
+    for svc in services:
+        uuids_blob = " ".join(svc.get("uuids") or []).lower()
+        name = svc.get("name") or ""
+        if (AIROHA_RACE_UUID in uuids_blob or _RACE_SERVICE_NAME.search(name)) and svc.get("channel"):
+            return int(svc["channel"])
+    return None
+
+
 def discover_race_rfcomm_channel(address: str, timeout: float = 5.0) -> Optional[int]:
     """Discover the Airoha RACE RFCOMM channel via SDP (`sdptool browse`) on Linux."""
-    if not address or not sys.platform.startswith("linux") or not shutil.which("sdptool"):
+    if not is_valid_mac(address) or not sys.platform.startswith("linux") or not shutil.which("sdptool"):
         return None
     try:
         res = subprocess.run(
@@ -1092,20 +1141,16 @@ def discover_race_rfcomm_channel(address: str, timeout: float = 5.0) -> Optional
         )
         if res.returncode != 0 or not res.stdout:
             return None
-        for svc in _parse_sdptool_services(res.stdout):
-            uuids_blob = " ".join(svc.get("uuids") or []).lower()
-            name_low = (svc.get("name") or "").lower()
-            if (AIROHA_RACE_UUID in uuids_blob or "airoha" in name_low or "race" in name_low) and svc.get("channel"):
-                return int(svc["channel"])
-    except Exception:
-        pass
-    return None
+        return race_channel_from_services(_parse_sdptool_services(res.stdout))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # SDP is only a hint; the connect path falls back to a channel scan.
+        return None
 
 
 def inspect_bluetooth_services(address: str) -> dict:
     """Collect OS Bluetooth UUIDs and SDP RFCOMM services for diagnostics."""
     info: dict = {"uuids": [], "sdp_services": [], "race_channel": None}
-    if not address:
+    if not is_valid_mac(address):
         return info
 
     if sys.platform.startswith("linux"):
@@ -1139,12 +1184,7 @@ def inspect_bluetooth_services(address: str) -> dict:
                 if res.returncode == 0 and res.stdout:
                     services = _parse_sdptool_services(res.stdout)
                     info["sdp_services"] = services
-                    for svc in services:
-                        uuids_blob = " ".join(svc.get("uuids") or []).lower()
-                        name_low = (svc.get("name") or "").lower()
-                        if (AIROHA_RACE_UUID in uuids_blob or "airoha" in name_low or "race" in name_low) and svc.get("channel"):
-                            info["race_channel"] = int(svc["channel"])
-                            break
+                    info["race_channel"] = race_channel_from_services(services)
             except Exception:
                 pass
     elif sys.platform == "win32":
@@ -1173,15 +1213,27 @@ def inspect_bluetooth_services(address: str) -> dict:
     return info
 
 
-DEFAULT_PROBE_CHANNELS = [21, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 20, 22]
+RFCOMM_MAX_CHANNEL = 30
+# Every valid RFCOMM server channel (1-30), with the usual RACE channel first.
+DEFAULT_PROBE_CHANNELS = [RFCOMM_CHANNEL] + [c for c in range(1, RFCOMM_MAX_CHANNEL + 1) if c != RFCOMM_CHANNEL]
+
+
+def is_race_reply(frames: list["Frame"]) -> bool:
+    """True if any frame is a genuine RACE response/notification (not an echo or stray 0x05 byte)."""
+    return any(f.frame_type in (FRAME_TYPE_RESPONSE, FRAME_TYPE_NOTIFICATION) for f in frames)
 
 
 def probe_rfcomm_channels(
     address: str,
     channels: Optional[list[int]] = None,
     timeout: float = 1.2,
+    stop_on_race: bool = False,
 ) -> list[dict]:
-    """Scan RFCOMM channels on `address`, draining greetings and testing Airoha RACE `OP_NOISE_GET`."""
+    """Scan RFCOMM channels on `address`, draining greetings and testing Airoha RACE `OP_NOISE_GET`.
+
+    The probe only sends the read-only noise-status query. With `stop_on_race`,
+    scanning stops at the first channel that answers with RACE frames.
+    """
     unsupported = rfcomm_unsupported_reason()
     if unsupported:
         return [{"channel": None, "status": "unsupported", "error": unsupported}]
@@ -1234,7 +1286,7 @@ def probe_rfcomm_channels(
             if combined:
                 frames, _ = parse_frames(combined)
                 entry["parsed_frames"] = [repr(f) for f in frames]
-                entry["race_responded"] = len(frames) > 0
+                entry["race_responded"] = is_race_reply(frames)
         except ConnectionRefusedError as e:
             entry["status"] = "refused"
             entry["error"] = str(e)
@@ -1251,6 +1303,80 @@ def probe_rfcomm_channels(
                 except OSError:
                     pass
         results.append(entry)
+        if stop_on_race and entry["race_responded"]:
+            break
 
     return results
+
+
+def find_race_rfcomm_channel(
+    address: str,
+    skip: tuple[int, ...] = (),
+    timeout: float = 1.2,
+) -> tuple[Optional[int], list[dict]]:
+    """Scan channels 1-30 for the one that answers Airoha RACE.
+
+    Returns (channel or None, probe results). Channels in `skip` (already
+    tried) are not probed again.
+    """
+    order = [c for c in DEFAULT_PROBE_CHANNELS if c not in skip]
+    if not order:
+        return None, []
+    results = probe_rfcomm_channels(address, channels=order, timeout=timeout, stop_on_race=True)
+    for r in results:
+        if r.get("race_responded"):
+            return r["channel"], results
+    return None, results
+
+
+def get_cached_race_channel(address: str) -> Optional[int]:
+    """RACE channel remembered for this device from an earlier successful scan."""
+    if not address:
+        return None
+    try:
+        cache = load_config().get("race_channels") or {}
+        ch = cache.get(normalize_mac(address)) if isinstance(cache, dict) else None
+        if isinstance(ch, int) and not isinstance(ch, bool) and 1 <= ch <= RFCOMM_MAX_CHANNEL:
+            return ch
+    except ConfigError:
+        pass
+    return None
+
+
+def save_cached_race_channel(address: str, channel: Optional[int]) -> None:
+    """Remember (or with None, forget) the RACE channel for this device. Never raises."""
+    if not address:
+        return
+    try:
+        config = load_config()
+        cache = config.get("race_channels")
+        if not isinstance(cache, dict):
+            cache = {}
+        key = normalize_mac(address)
+        if channel is None:
+            if key not in cache:
+                return
+            cache.pop(key, None)
+        else:
+            if cache.get(key) == channel:
+                return
+            cache[key] = int(channel)
+        config["race_channels"] = cache
+        save_config(config)
+    except ConfigError:
+        pass
+
+
+def summarize_race_scan(results: list[dict]) -> str:
+    """One-line human summary of a failed RACE channel scan."""
+    open_chs = [str(r["channel"]) for r in results if r.get("status") == "open" and r.get("channel")]
+    unsupported = next((r.get("error") for r in results if r.get("status") == "unsupported"), None)
+    if unsupported:
+        return unsupported
+    if open_chs:
+        return (
+            f"scanned RFCOMM channels 1-{RFCOMM_MAX_CHANNEL}; channel(s) {', '.join(open_chs)} are open "
+            f"but none answered the Airoha RACE protocol"
+        )
+    return f"scanned RFCOMM channels 1-{RFCOMM_MAX_CHANNEL}; none accepted a connection"
 

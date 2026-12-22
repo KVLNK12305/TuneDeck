@@ -311,6 +311,7 @@ class TestTune255NCAndProtocolDiagnostics:
         assert dump["detected_profile"] == "tune_255nc"
         assert dump["rfcomm_probe"][0]["channel"] == 21
 
+    @patch("jblpc.controller.find_race_rfcomm_channel", return_value=(None, []))
     @patch("jblpc.controller.discover_race_rfcomm_channel", return_value=15)
     @patch("jblpc.controller.check_device_connected", return_value=True)
     @patch("jblpc.controller.check_device_paired", return_value=True)
@@ -318,7 +319,7 @@ class TestTune255NCAndProtocolDiagnostics:
     @patch("jblpc.controller.find_jbl_devices", return_value=[])
     @patch("jblpc.controller.get_active_jbl_device", return_value=None)
     def test_connect_updates_precreated_connection_channel_from_sdp(
-        self, _active, _find, _adapter, _paired, _connected, _sdp, isolated_env
+        self, _active, _find, _adapter, _paired, _connected, _sdp, _scan, isolated_env
     ):
         from jblpc.protocol import BluetoothConnection
 
@@ -328,5 +329,3 @@ class TestTune255NCAndProtocolDiagnostics:
         with patch.object(BluetoothConnection, "connect", return_value=False):
             ctrl.connect()
         assert ctrl._connection.channel == 15
-
-
