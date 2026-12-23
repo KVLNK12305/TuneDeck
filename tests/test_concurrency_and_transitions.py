@@ -1,6 +1,6 @@
 """
 Regression tests for RFCOMM serialization, bridge concurrency, atomic Lua state,
-Windows backslash safe_require, and fluid Qt transitions.
+Windows backslash safe_require, and hotkey/daemon argument parsing.
 """
 
 import os
@@ -23,7 +23,6 @@ from jblpc.protocol import (
 from tests.conftest import FakeBluetoothConnection, FakeRFCOMMSocket
 from tunedeck_gui.app import create_application
 from tunedeck_gui.bridge import GuiControllerBridge
-from tunedeck_gui.windows.sidebar_window import SidebarWindow
 
 
 @pytest.fixture(scope="session")
@@ -166,148 +165,8 @@ def test_lua_atomic_state_and_windows_backslash_require(isolated_env, tmp_path):
     assert isinstance(loaded.get("_ui"), dict)
 
 
-def test_sidebar_async_lua_and_animation_controls(qapp, isolated_env, tmp_path):
-    """SidebarWindow executes Lua hooks asynchronously and animates deck controls safely."""
-    init_path = tmp_path / "init.lua"
-    init_path.write_text(
-        """
-        return {
-            actions = {
-                {
-                    id = "ping",
-                    type = "toggle",
-                    icon = "bolt",
-                    label = "Ping",
-                    on_toggle = function(enabled, dev, api)
-                        api.set_badge(enabled and "ON" or "")
-                    end
-                }
-            }
-        }
-        """,
-        encoding="utf-8",
-    )
-    engine = LuaEngine(script_path=init_path)
-    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
-    win = SidebarWindow(bridge, lua_engine=engine, daemon_mode=True)
-
-    win.show_sidebar()
-    assert win.isVisible() is True
-
-    # Trigger async Lua hook and pump Qt event loop until signal delivers UI update
-    win._trigger_lua_action("ping", value=True)
-    t0 = time.time()
-    while win._lbl_lua_badge.text() != "ON" and (time.time() - t0 < 2.0):
-        qapp.processEvents()
-        time.sleep(0.02)
-
-    if engine.lua_binary:
-        assert win._lbl_lua_badge.text() == "ON"
-
-    win.hide_sidebar()
-    assert win.isVisible() is False
-
-    win.close()
-    bridge.shutdown()
-
-
-def test_motion_ui_primitives_numberflow_sonner_cmdk(qapp):
-    """NumberFlowLabel, SonnerToastStack, CommandPaletteDialog, and SpotlightCardFrame work cleanly."""
-    from tunedeck_gui.caelestia_theme import SidebarPalette
-    from tunedeck_gui.widgets.motion_ui import (
-        CommandItem,
-        CommandPaletteDialog,
-        NumberFlowLabel,
-        SonnerToastStack,
-        SpotlightCardFrame,
-    )
-
-    pal = SidebarPalette()
-
-    nf = NumberFlowLabel("--")
-    nf.set_number(84.0, fmt="{:.0f}%")
-    assert nf.text() == "84%"
-    nf.set_number(None, fallback="Offline")
-    assert nf.text() == "Offline"
-
-    stack = SonnerToastStack(max_toasts=2)
-    stack.apply_palette(pal)
-    stack.push("A", "First")
-    stack.push("B", "Second")
-    stack.push("C", "Third")
-    assert len(stack._items) == 2
-    assert "Third" in stack.latest_label.text()
-    stack.clear_all()
-    assert stack.isHidden() is True
-
-    ran = []
-    items = [
-        CommandItem("c1", "Noise: ANC", "Noise", "Enable ANC", "anc", callback=lambda: ran.append("anc")),
-        CommandItem("c2", "EQ: Bass Boost", "Equalizer", "Preset", "music", callback=lambda: ran.append("bass")),
-    ]
-    dlg = CommandPaletteDialog(items, pal)
-    dlg._refresh_filter("anc")
-    assert dlg._list.count() == 1
-    dlg._execute_selected()
-    assert ran == ["anc"]
-
-    card = SpotlightCardFrame(radius=16)
-    card.apply_spotlight_palette(pal)
-    assert card._radius == 16.0
-
-
-def test_sidebar_open_eq_studio_and_close_preserves_deck_and_connection(qapp, isolated_env, tmp_path):
-    """Opening Studio EQ from SidebarWindow PAGE_EQ and closing it resets to MAIN and keeps Deck live."""
-    init_path = tmp_path / "init.lua"
-    init_path.write_text('return { presets = { { id = "warm", name = "Warm", bands = {1,0,0,0,0,0,0,0,0,0} } } }\n', encoding="utf-8")
-
-    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
-    bridge.start(auto_connect=True)
-    t0 = time.time()
-    while not bridge.current_state.connected and (time.time() - t0 < 1.0):
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert bridge.current_state.connected is True
-
-    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=init_path), daemon_mode=True)
-    win.show_sidebar()
-    win._switch_page(win.PAGE_EQ)
-    assert win._stack.currentIndex() == win.PAGE_EQ
-
-    # Open Full EQ Studio from EQ subpage
-    win._open_full_gui(tab="eq")
-    qapp.processEvents()
-    assert win._studio_window is not None
-    assert win._studio_window.isVisible() is True
-    assert win._stack.currentIndex() == win.PAGE_MAIN
-    assert bridge.current_state.connected is True
-
-    # Close Studio EQ window -> Sidebar must clear _studio_window, stay connected, and keep working
-    studio = win._studio_window
-    studio.close()
-    qapp.processEvents()
-    assert win._studio_window is None
-    assert bridge.current_state.connected is True
-
-    win.show_sidebar()
-    assert win.isVisible() is True
-    assert win._stack.currentIndex() == win.PAGE_MAIN
-
-    bridge.set_noise_mode(NoiseMode.TALKTHRU)
-    t1 = time.time()
-    while bridge.current_state.noise_mode != NoiseMode.TALKTHRU and (time.time() - t1 < 1.0):
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert bridge.current_state.noise_mode == NoiseMode.TALKTHRU
-
-    win.close()
-    bridge.shutdown()
-
-
-def test_hotkey_parsing_and_sidebar_mapped_commands(qapp, isolated_env, tmp_path):
-    """Global hotkey parser, Lua hotkey config, and mapped Deck actions work cleanly."""
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QKeyEvent
+def test_hotkey_parsing_and_daemon_args():
+    """Global hotkey parser and deck daemon flags (mapped commands: test_qml_gui.py)."""
     from tunedeck_gui.sidebar_main import parse_args as parse_sidebar_args
     from tunedeck_gui.win_hotkeys import MOD_ALT, MOD_CONTROL, MOD_WIN, parse_hotkey
 
@@ -319,50 +178,3 @@ def test_hotkey_parsing_and_sidebar_mapped_commands(qapp, isolated_env, tmp_path
     sb_args = parse_sidebar_args(["--daemon", "--replace"])
     assert sb_args.daemon is True and sb_args.replace is True
     assert parse_sidebar_args(["--quit"]).quit is True
-
-    init_path = tmp_path / "init.lua"
-    init_path.write_text(
-        """
-        return {
-            sidebar = {
-                hotkey = "Ctrl+Alt+J",
-                hotkeys = { ["Ctrl+Alt+N"] = "cycle_noise" },
-            },
-            presets = {
-                { id = "warm", name = "Warm", bands = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 } },
-                { id = "cool", name = "Cool", bands = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1 } },
-            },
-        }
-        """,
-        encoding="utf-8",
-    )
-
-    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Tune 770NC")
-    bridge.controller.connect()
-    win = SidebarWindow(bridge, lua_engine=LuaEngine(script_path=init_path), daemon_mode=True)
-    assert win.lua_snapshot.sidebar.hotkey == "Ctrl+Alt+J"
-    assert win.lua_snapshot.sidebar.hotkeys == {"Ctrl+Alt+N": "cycle_noise"}
-
-    # Execute mapped commands (cycle_eq, talkthru, toggle)
-    win._execute_mapped_command("cycle_eq")
-    assert win._active_preset_id == "warm"
-
-    win._execute_mapped_command("talkthru")
-    t0 = time.time()
-    while bridge.current_state.noise_mode != NoiseMode.TALKTHRU and (time.time() - t0 < 1.0):
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert bridge.current_state.noise_mode == NoiseMode.TALKTHRU
-
-    # In-deck single-key '1' switches to ANC
-    ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_1, Qt.KeyboardModifier.NoModifier)
-    win.keyPressEvent(ev)
-    t1 = time.time()
-    while bridge.current_state.noise_mode != NoiseMode.ANC and (time.time() - t1 < 1.0):
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert bridge.current_state.noise_mode == NoiseMode.ANC
-
-    win.close()
-    bridge.shutdown()
-
