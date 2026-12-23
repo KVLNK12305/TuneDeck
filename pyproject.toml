@@ -50,4 +50,4 @@ include = ["jblpc*", "tunedeck_gui*"]
 
 [tool.setuptools.package-data]
 "jblpc.lua_runtime" = ["*.lua"]
-"tunedeck_gui" = ["assets/*.png", "assets/*.ico", "assets/devices/*.jpg"]
+"tunedeck_gui" = ["assets/*.png", "assets/*.ico", "assets/devices/*.jpg", "qml/*.qml", "qml/components/*.qml"]
