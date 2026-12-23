@@ -22,13 +22,15 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from PySide6.QtCore import QObject, Signal
 
 from .app import check_linux_display_libs, create_application
 from .bridge import GuiControllerBridge
-from .windows.sidebar_window import SidebarWindow
+
+if TYPE_CHECKING:
+    from .qml_app import TuneDeckUi
 
 _USE_UNIX_IPC = hasattr(socket, "AF_UNIX") and not sys.platform.startswith("win")
 
@@ -66,36 +68,33 @@ class _IpcBridge(QObject):
     command_received = Signal(str)
 
 
-def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket.socket]:
+def _start_ipc_server(ui: "TuneDeckUi", sock_path: Path) -> Optional[socket.socket]:
     if sock_path.exists():
         try:
             sock_path.unlink()
         except OSError:
             pass
 
-    ipc_bridge = _IpcBridge(window)
+    ipc_bridge = _IpcBridge(ui)
 
     def _dispatch(cmd: str):
         c = cmd.strip().lower()
-        if c == "toggle":
-            window.toggle_sidebar()
-        elif c == "show":
-            window.show_sidebar()
-        elif c == "hide":
-            window.hide_sidebar()
-        elif c == "reload":
-            window.reload_lua()
-        elif c == "reconnect":
-            window.ensure_connected()
-        elif c == "reclaim":
-            window.reclaim_connection()
-        elif c == "studio" or c.startswith("studio:"):
+        if c.startswith("studio"):
             tab = c.split(":", 1)[1].strip() if ":" in c else "sound"
-            if tab not in ("sound", "eq", "health"):
-                tab = "sound"
-            window._open_full_gui(tab=tab)
-        elif c == "quit":
-            window._quit_app()
+            ui.open_studio(tab if tab in ("sound", "eq", "health") else "sound")
+            return
+        handlers = {
+            "toggle": ui.toggle_deck,
+            "show": ui.show_deck,
+            "hide": ui.hide_deck,
+            "reload": ui.backend.reloadLua,
+            "reconnect": ui.ensure_connected,  # duplicate --daemon launch: never rebuilds the UI
+            "reclaim": ui.reclaim_connection,  # Studio released the device
+            "quit": ui.quit,
+        }
+        fn = handlers.get(c)
+        if fn is not None:
+            fn()
 
     ipc_bridge.command_received.connect(_dispatch)
 
@@ -130,7 +129,7 @@ def _start_ipc_server(window: SidebarWindow, sock_path: Path) -> Optional[socket
 
     t = threading.Thread(target=_serve, daemon=True)
     t.start()
-    window._ipc_stop = stop_flag  # type: ignore[attr-defined]
+    ui._ipc_stop = stop_flag  # type: ignore[attr-defined]
     return srv
 
 
@@ -217,17 +216,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         hw_model=args.model,
         address=args.address,
     )
-    window = SidebarWindow(bridge, daemon_mode=persist_tray)
-    srv = _start_ipc_server(window, sock_path)
+    from .qml_app import TuneDeckUi
+
+    ui = TuneDeckUi(bridge, daemon_mode=persist_tray)
+    srv = _start_ipc_server(ui, sock_path)
 
     if not args.daemon:
-        window.show_sidebar()
+        ui.show_deck()
 
     bridge.start(auto_connect=True)
     exit_code = app.exec()
 
-    if hasattr(window, "_ipc_stop"):
-        window._ipc_stop.set()  # type: ignore[attr-defined]
+    if hasattr(ui, "_ipc_stop"):
+        ui._ipc_stop.set()  # type: ignore[attr-defined]
     if srv:
         try:
             srv.close()
@@ -239,6 +240,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         except OSError:
             pass
 
+    ui.close()
     bridge.shutdown()
     return exit_code
 

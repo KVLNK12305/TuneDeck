@@ -134,13 +134,15 @@ def run_gui(
         address=address,
     )
 
-    window = MainWindow(bridge)
-    window.open_tab(initial_tab)
-    window.show()
+    from .qml_app import TuneDeckUi
 
-    # Start controller connection
+    # Studio only: no deck window in this process. Closing Studio quits and
+    # hands the device back to a deck daemon if one is running.
+    ui = TuneDeckUi(bridge, with_deck=False, standalone_studio=True)
+    ui.open_studio(initial_tab)
     bridge.start(auto_connect=True)
 
     exit_code = app.exec()
+    ui.close()
     bridge.shutdown()
     return exit_code
