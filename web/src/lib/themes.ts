@@ -12,7 +12,7 @@ export interface TuneDeckThemeMeta {
 export const TUNEDECK_THEMES: TuneDeckThemeMeta[] = [
   {
     id: 'onyx',
-    label: 'JBL Onyx',
+    label: 'Onyx',
     short: 'Onyx',
     brand: '#FF6600',
     accent: '#FF6600',

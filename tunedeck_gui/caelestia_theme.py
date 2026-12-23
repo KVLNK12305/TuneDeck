@@ -118,7 +118,7 @@ def _try_qt_palette_accent(pal: "SidebarPalette") -> bool:
 @dataclass
 class SidebarPalette:
     source: str = "tunedeck-default"
-    scheme_name: str = "JBL Onyx"
+    scheme_name: str = "Onyx"
     background: str = COLOR_BG_DARK
     surface: str = COLOR_BG_CARD
     surface_alt: str = COLOR_BG_CARD_ALT
@@ -138,7 +138,7 @@ class SidebarPalette:
 
 BUILTIN_THEMES: dict[str, dict[str, str]] = {
     "onyx": {
-        "label": "JBL Onyx",
+        "label": "Onyx",
         "background": "#0B0C11",
         "surface": "#13151E",
         "surface_alt": "#1A1D29",
