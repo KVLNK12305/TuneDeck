@@ -1,12 +1,14 @@
 """
 TuneDeck GUI Design System and Dynamic Theme Builder.
 
-Supports both TuneDeck's signature JBL Electric Orange Onyx palette and live
+Supports both TuneDeck's signature Electric Orange Onyx palette and live
 system themes (Caelestia Material You, pywal, Windows Accent, KDE/GNOME) via
 `build_app_stylesheet(palette)`.
 """
 
 from __future__ import annotations
+
+import functools
 
 from typing import TYPE_CHECKING
 
@@ -354,9 +356,14 @@ QToolTip {{
 """
 
 
-def _default_stylesheet() -> str:
+@functools.cache
+def default_stylesheet() -> str:
+    """App stylesheet for the default palette, built on first use.
+
+    Lazy because caelestia_theme imports this module's colour constants;
+    building it at import time made `import tunedeck_gui.caelestia_theme`
+    (as the QML entry points do) fail with a circular import.
+    """
     from .caelestia_theme import SidebarPalette
+
     return build_app_stylesheet(SidebarPalette())
-
-
-DARK_STYLESHEET = _default_stylesheet()

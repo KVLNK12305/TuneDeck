@@ -10,12 +10,11 @@ from typing import Optional
 # Suppress benign Qt Wayland textinput warnings on Linux
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.wayland.textinput=false;*.debug=false")
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 from .theme import (
-    DARK_STYLESHEET,
+    default_stylesheet,
     COLOR_BG_DARK,
     COLOR_BG_CARD,
     COLOR_BG_CARD_ALT,
@@ -24,7 +23,7 @@ from .theme import (
     COLOR_TEXT_MUTED,
 )
 from .bridge import GuiControllerBridge
-from .windows.main_window import MainWindow, create_app_icon
+from .icons import create_app_icon
 
 
 def check_linux_display_libs(*, prefer_wayland: bool = False) -> Optional[str]:
@@ -99,7 +98,12 @@ def create_application() -> QApplication:
     # desktop's own (possibly light) theme.
     app.setStyle("Fusion")
     app.setPalette(_dark_palette())
-    app.setStyleSheet(DARK_STYLESHEET)
+    app.setStyleSheet(default_stylesheet())  # tray menu and native dialogs
+    # The windows are QML. "Basic" is fully restylable and looks the same on
+    # every platform, which the palette-driven components rely on.
+    from PySide6.QtQuickControls2 import QQuickStyle
+
+    QQuickStyle.setStyle("Basic")
     return app
 
 

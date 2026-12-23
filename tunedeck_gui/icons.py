@@ -9,10 +9,12 @@ Nerd Font PUA glyphs that may fail to render cleanly in headless or Qt menus.
 from __future__ import annotations
 
 import math
-from typing import Optional
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+from .theme import COLOR_JBL_ORANGE
 
 # Built-in icon keys shown in the inline Icon Customizer
 ICON_CATALOG: list[tuple[str, str]] = [
@@ -389,3 +391,27 @@ def render_mini_eq_pixmap(
 def render_mini_eq_icon(bands: list[int], accent_hex: str = "#BAC3FF") -> QIcon:
     """Return a QIcon rendering the EQ preset spline thumbnail."""
     return QIcon(render_mini_eq_pixmap(bands, width=28, height=18, accent_hex=accent_hex))
+
+
+def create_app_icon() -> QIcon:
+    """TuneDeck's window/taskbar icon: the bundled logo, or a painted fallback."""
+    logo_path = Path(__file__).resolve().parent / "assets" / "logo.png"
+    if logo_path.is_file():
+        icon = QIcon(str(logo_path))
+        if not icon.isNull():
+            return icon
+
+    pix = QPixmap(64, 64)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QColor(COLOR_JBL_ORANGE))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawRoundedRect(4, 4, 56, 56, 16, 16)
+    painter.setPen(QPen(QColor("#FFFFFF"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    painter.drawArc(16, 14, 32, 32, 0, 180 * 16)
+    painter.setBrush(QColor("#FFFFFF"))
+    painter.drawRoundedRect(14, 28, 8, 16, 4, 4)
+    painter.drawRoundedRect(42, 28, 8, 16, 4, 4)
+    painter.end()
+    return QIcon(pix)
