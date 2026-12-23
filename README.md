@@ -113,13 +113,15 @@ Pair your headphones in your system Bluetooth settings first.
 
 ```bash
 tunedeck              # terminal UI
-tunedeck-gui          # desktop Audio Studio (Qt6 / PySide6)
+tunedeck-gui          # desktop Audio Studio (Qt Quick / QML, PySide6)
 tunedeck-sidebar      # tray icon & Lua quick-control deck (--daemon / --toggle)
 tunedeck cli status   # scriptable CLI
 tunedeck update       # check & install latest updates (or click Update in Studio / Tray)
 ```
 
 Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon.
+
+> **One UI, two windows:** Studio and Quick Deck are QML views (`tunedeck_gui/qml/`) over one shared Python view model (`tunedeck_gui/qml_backend.py`), so a change in either window shows up in the other immediately. Both layouts are responsive: Studio reflows its header and cards at 1060 px and 760 px (minimum 420 px wide), and the deck sizes itself to its content.
 
 > **Keeping Audio Studio & Quick Deck in sync:**
 > - When `tunedeck-sidebar --daemon` is running, launching `tunedeck-gui` (without `--sim`, `--model`, or `--address`) automatically delegates to the running daemon over IPC so both windows share the same Bluetooth RFCOMM connection, live device state, and tray theme preset.

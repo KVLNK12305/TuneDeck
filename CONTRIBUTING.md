@@ -32,6 +32,21 @@ third-party copyrighted material and trademark problems:
 - **Brand names only to say what TuneDeck works with** ("supports JBL Tune
   770NC"). Don't use them in feature, preset, or theme names.
 
+## Working on the GUI
+The desktop UI is QML on top of one Python view model:
+
+- `tunedeck_gui/qml_backend.py`: `DeckBackend`, every property and slot QML
+  uses. Device I/O stays on `GuiControllerBridge`'s worker thread; QML never
+  talks to the controller directly.
+- `tunedeck_gui/qml/Studio.qml`, `QuickDeck.qml`: the two windows.
+  `qml/components/` holds the shared controls.
+- `tunedeck_gui/qml_app.py`: window flags, deck anchoring, Hyprland, IPC
+  targets, hotkeys and the tray.
+
+Keep layouts responsive: no fixed widths for text, `elide` instead of
+clipping, and add any new breakpoint behaviour to `tests/test_qml_gui.py`.
+That suite loads both windows offscreen and fails on any QML warning.
+
 ## Pull Requests
 1. Keep PRs focused on a single bug, feature, or area.
 2. Fill out the PR checklist completely—especially the hardware testing section.
