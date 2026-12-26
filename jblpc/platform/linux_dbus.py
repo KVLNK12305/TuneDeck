@@ -44,6 +44,7 @@ OBJECT_MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 DEVICE_IFACE = "org.bluez.Device1"
 BATTERY_IFACE = "org.bluez.Battery1"
+ADAPTER_IFACE = "org.bluez.Adapter1"
 
 # Harman International (0x0057) and HARMAN CO.,LTD. (0x075A)
 HARMAN_VENDOR_IDS = {"0057", "075A"}
@@ -138,6 +139,24 @@ async def _discover_jbl_devices_async() -> list[dict]:
     # Sort: connected devices first, then alphabetically by name
     devices.sort(key=lambda d: (0 if d.get("connected") else 1, d.get("name", "")))
     return devices
+
+
+async def _bluez_state_async() -> dict:
+    """Adapter power state and every known device, in one round trip."""
+    objects = await _get_managed_objects()
+    devices = []
+    for interfaces in objects.values():
+        if DEVICE_IFACE not in interfaces:
+            continue
+        dev = _extract_device_props(interfaces[DEVICE_IFACE])
+        pct = _unpack_variant(interfaces.get(BATTERY_IFACE, {}).get("Percentage"))
+        dev["battery"] = int(pct) if pct is not None and 0 <= pct <= 100 else None
+        dev["is_jbl"] = _is_jbl(dev)
+        devices.append(dev)
+    powered = any(
+        bool(_unpack_variant(i[ADAPTER_IFACE].get("Powered", False))) for i in objects.values() if ADAPTER_IFACE in i
+    )
+    return {"powered": powered, "devices": devices}
 
 
 async def _read_battery_async(address: str) -> Optional[int]:
@@ -289,6 +308,13 @@ def check_dbus_available() -> bool:
         return _run_async(_check_dbus_available_async())
     except Exception:
         return False
+
+
+def get_bluez_state_dbus() -> Optional[dict]:
+    """``{"powered": bool, "devices": [...]}`` from BlueZ, or None without dbus-fast."""
+    if not DBUS_AVAILABLE:
+        return None
+    return _run_async(_bluez_state_async())
 
 
 def find_jbl_devices_dbus() -> list[dict]:

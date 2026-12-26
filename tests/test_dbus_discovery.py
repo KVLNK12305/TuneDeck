@@ -191,3 +191,26 @@ def test_signal_driven_property_changes():
         ("AA:BB:CC:DD:EE:FF", "Percentage", 90),
     ]
 
+
+ADDR = "AA:BB:CC:00:25:5C"
+
+
+def test_linux_works_over_dbus_when_bluetoothctl_is_missing(monkeypatch):
+    import jblpc.protocol as proto
+
+    state = {"powered": True, "devices": [
+        {"address": ADDR, "name": "JBL Tune 255NC", "alias": "", "connected": True, "paired": True, "battery": 88, "is_jbl": True},
+        {"address": "AA:BB:CC:00:00:01", "name": "Phone", "alias": "", "connected": True, "paired": True, "battery": None, "is_jbl": False},
+    ]}
+    monkeypatch.setattr(proto.sys, "platform", "linux")
+    monkeypatch.setattr(proto.shutil, "which", lambda _c: None)
+    monkeypatch.setattr("jblpc.platform.linux_dbus.get_bluez_state_dbus", lambda: state)
+    monkeypatch.setattr(proto.subprocess, "run", lambda *a, **k: pytest.fail("no external tools expected"))
+
+    assert proto.find_jbl_devices() == [{"address": ADDR, "name": "JBL Tune 255NC", "connected": True}]
+    assert proto.check_device_connected(ADDR) and proto.check_device_paired(ADDR)
+    assert proto.get_system_battery_level(ADDR) == 88
+    proto.check_bluetooth_adapter_powered()
+    state["powered"] = False
+    with pytest.raises(proto.BluetoothAdapterError):
+        proto.check_bluetooth_adapter_powered()

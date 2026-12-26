@@ -657,6 +657,26 @@ def find_macos_jbl_devices() -> list[dict]:
 
 # ─── Device Discovery & System Probing ──────────────────────────────────────
 
+def _bluez_dbus_state() -> Optional[dict]:
+    """BlueZ state over D-Bus, used when `bluetoothctl` is not installed.
+
+    Several distros package bluetoothctl separately from the BlueZ daemon.
+    Returns None when bluetoothctl should be used, or D-Bus is unavailable too.
+    """
+    if not sys.platform.startswith("linux") or shutil.which("bluetoothctl"):
+        return None
+    try:
+        from .platform.linux_dbus import get_bluez_state_dbus
+        return get_bluez_state_dbus()
+    except Exception:
+        return None
+
+
+def _bluez_dbus_device(state: dict, address: str) -> dict:
+    wanted = normalize_mac(address)
+    return next((d for d in state["devices"] if d["address"].upper() == wanted), {})
+
+
 def check_bluetoothctl_available():
     """Verify that bluetoothctl is installed and accessible (Linux)."""
     try:
@@ -753,6 +773,11 @@ def check_bluetooth_adapter_powered():
         return
 
     # Linux (BlueZ / bluetoothctl)
+    state = _bluez_dbus_state()
+    if state is not None:
+        if not state["powered"]:
+            raise BluetoothAdapterError("Bluetooth adapter is powered off or missing.")
+        return
     check_bluetoothctl_available()
     try:
         res = subprocess.run(["bluetoothctl", "show"], capture_output=True, timeout=5)
@@ -771,6 +796,13 @@ def find_jbl_devices() -> list[dict]:
         return find_macos_jbl_devices()
 
     # Linux (BlueZ / bluetoothctl)
+    state = _bluez_dbus_state()
+    if state is not None:
+        found = [
+            {"address": d["address"], "name": d["name"] or d["alias"] or d["address"], "connected": d["connected"]}
+            for d in state["devices"] if d["is_jbl"]
+        ]
+        return sorted(found, key=lambda d: (not d["connected"], d["name"]))
     check_bluetoothctl_available()
     devices = []
     seen = set()
@@ -919,6 +951,9 @@ def check_device_connected(address: str) -> bool:
             return True
 
     # Linux (BlueZ / bluetoothctl)
+    state = _bluez_dbus_state()
+    if state is not None:
+        return bool(_bluez_dbus_device(state, address).get("connected"))
     check_bluetoothctl_available()
     try:
         result = subprocess.run(
@@ -980,6 +1015,9 @@ def check_device_paired(address: str) -> bool:
             return True
 
     # Linux (BlueZ / bluetoothctl)
+    state = _bluez_dbus_state()
+    if state is not None:
+        return bool(_bluez_dbus_device(state, address).get("paired"))
     check_bluetoothctl_available()
     try:
         result = subprocess.run(
@@ -1052,6 +1090,11 @@ def get_system_battery_level(address: str) -> Optional[int]:
         return None
 
     # Linux (BlueZ / bluetoothctl / UPower)
+    state = _bluez_dbus_state()
+    if state is not None:
+        level = _bluez_dbus_device(state, address).get("battery")
+        if level is not None:
+            return level
     try:
         check_bluetoothctl_available()
         res = subprocess.run(
