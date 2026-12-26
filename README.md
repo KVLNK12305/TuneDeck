@@ -50,7 +50,7 @@ A terminal, desktop studio, tray deck, and CLI controller for JBL headphones tha
 
 ## Status
 
-Tested on real hardware: Linux (maintainer) and Windows 11 (community tester). Everything else is untested or simulated.
+Tested on real hardware: Linux with a Tune 770NC (maintainer). Windows hardware control has not been confirmed yet; a Tune 255NC tester is helping. Everything else is untested or simulated.
 
 | Feature | Status |
 |---|---|
@@ -58,8 +58,7 @@ Tested on real hardware: Linux (maintainer) and Windows 11 (community tester). E
 | Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). RACE battery query is an unverified fallback. |
 | Equalizer | Experimental. Opcode and payload unverified, no ACK read. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
-| TWS left/right/case battery | Not decoded. Simulator only. |
-| Firmware version | Not read. |
+| TWS left/right/case battery, firmware | Read over Google Fast Pair, only when the headset does not answer the control protocol. Not yet confirmed on hardware. |
 | Speakers / PartyBox | Different protocol, not implemented. Simulator only. |
 
 | OS | Hardware control |
@@ -104,8 +103,8 @@ uv run pytest
   ```
   This syncs `.venv` (via `uv` or `pip`), generates `assets\logo.ico`, installs global CLI shims (`tunedeck`, `tunedeck-gui`, `tunedeck-sidebar`) into `%USERPROFILE%\.local\bin` and your User `PATH`, adds Start Menu + Desktop shortcuts, enables Login Startup for the tray daemon, and binds **`Ctrl+Alt+J`** globally.
   Optional flags: `-NoStartup`, `-NoDesktop`, `-NoPath`, `-Uninstall`.
-- **Linux (GNOME, KDE, XFCE, Sway, Cosmic, SteamOS):** `./scripts/install-launcher.sh`
-- **Arch + Hyprland + Caelestia:** `./scripts/setup-hyprland.sh` ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md))
+- **Linux (any distro and desktop):** `./scripts/install-launcher.sh`. Needs BlueZ; `bluetoothctl` and systemd are used when present but not required.
+- **Optional extras for Hyprland + Caelestia:** `./scripts/setup-hyprland.sh` ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md))
 
 Pair your headphones in your system Bluetooth settings first.
 
@@ -131,7 +130,8 @@ Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use
 
 #### Global Shortcuts
 - **Windows:** **`Ctrl+Alt+J`** toggles the Quick Control Deck from any window (requires `tunedeck-sidebar --daemon`, started automatically by `install-windows.ps1`).
-- **Hyprland / Caelestia:** **`SUPER + J`** (configured by `scripts/setup-hyprland.sh`).
+- **Linux (any desktop):** bind `tunedeck-sidebar --toggle` to a key in your desktop's keyboard settings (GNOME: Keyboard > Custom Shortcuts; KDE: Shortcuts > Add Command; Sway/i3: `bindsym $mod+j exec tunedeck-sidebar --toggle`).
+- **Hyprland / Caelestia:** `scripts/setup-hyprland.sh` can set up **`SUPER + J`** for you.
 
 Customize global Windows hotkeys and extra mappings in `%APPDATA%\tunedeck\init.lua`:
 

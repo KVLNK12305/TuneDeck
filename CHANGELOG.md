@@ -4,6 +4,19 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ---
 
+## [Unreleased]
+
+### Added
+- TuneDeck now asks the headset which RFCOMM channel each service is on (SDP) instead of assuming channel 21. Built in on Linux and Windows; `sdptool` is no longer used.
+- Headsets that do not answer the control protocol but expose Google Fast Pair connect in a read-only mode: left/right/case battery and firmware. Noise and EQ commands are refused with the reason.
+- Linux: BlueZ is queried over D-Bus when `bluetoothctl` is not installed.
+
+### Fixed
+- Channel scans only try channels the headset advertises. Dialing the others could drop the Bluetooth link (seen on a Tune 255NC).
+- `tunedeck update` no longer refuses because uv rewrote `uv.lock`, works with plain pip on Python 3.12+, and rolls back if installing the new version fails.
+- The starter Quick Deck layout no longer assumes Hyprland/Caelestia, and `anchor = "top-right"` no longer lands top-left.
+- `tunedeck cli diagnose` removes the device's Bluetooth address and other unique identifiers from the exported file.
+
 ## [0.4.0] Audio Studio Overhaul, Quick Control Deck & Cross-Platform Support - 2026-11-30
 
 ### Added
