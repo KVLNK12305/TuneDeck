@@ -54,12 +54,9 @@ ln -sf "$VENV_BIN/tunedeck" "$BIN_DIR/tunedeck"
 ln -sf "$VENV_BIN/tunedeck-gui" "$BIN_DIR/tunedeck-gui"
 ln -sf "$VENV_BIN/tunedeck-sidebar" "$BIN_DIR/tunedeck-sidebar"
 
-# Starter Lua config (never overwrites existing user file; uses anchor="auto" on non-Hyprland)
+# Starter Lua config (never overwrites existing user file; desktop-neutral anchor="auto")
 if [ ! -f "$CONFIG_DIR/init.lua" ]; then
     cp "$REPO_DIR/jblpc/lua_runtime/default_init.lua" "$CONFIG_DIR/init.lua"
-    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-        sed -i 's/anchor = "bottom-left"/anchor = "auto"/' "$CONFIG_DIR/init.lua"
-    fi
     echo "Created starter config: $CONFIG_DIR/init.lua"
 fi
 

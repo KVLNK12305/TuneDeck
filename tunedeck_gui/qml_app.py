@@ -254,6 +254,7 @@ class TuneDeckUi(QObject):
             "bottom-left": (left, bottom),
             "bottom-right": (right, bottom),
             "right": (right, top),
+            "top-right": (right, top),
         }.get(anchor, (left, top))
         d.setPosition(max(geo.x(), x), max(geo.y(), y))
 

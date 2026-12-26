@@ -1,5 +1,5 @@
 -- TuneDeck User Configuration (~/.config/tunedeck/init.lua)
--- Compact Lua-customizable Quick Control Deck for Hyprland / Caelestia.
+-- Compact Lua-customizable Quick Control Deck. Works on any desktop.
 --
 -- SAFETY GUARANTEE:
 --   Scripts run in a sandbox. Raw Bluetooth opcodes and destructive commands
@@ -10,16 +10,16 @@
 return {
     -- ─── Quick Control Deck Geometry & Behavior ──────────────────────────
     sidebar = {
-        anchor = "bottom-left",  -- "bottom-left" (Caelestia tray), "bottom-right", "left", "right"
+        anchor = "auto",         -- "auto", "bottom-left", "bottom-right", "top-right", "left", "right"
         width = 350,             -- Compact deck width
         height = 340,            -- Auto-fits content height cleanly
-        margin_left = 72,        -- Clears Caelestia's left panel
+        margin_left = 72,        -- Left gap when a left panel is present (Caelestia)
         margin_bottom = 14,      -- Gap from bottom edge
         opacity = 0.96,          -- Deck translucency (0.5 - 1.0)
-        auto_show = false,         -- Click tray icon or press SUPER+J to open deck
+        auto_show = false,         -- Click the tray icon or your shortcut to open the deck
         auto_hide = true,          -- Automatically hide when the headset disconnects
         auto_hide_on_blur = true,  -- Dismiss deck when clicking outside it
-        caelestia_sync = true,     -- Sync Material You palette from ~/.local/state/caelestia/scheme.json
+        caelestia_sync = true,     -- Follow Caelestia's palette when it is installed; ignored otherwise
         hotkey = "Ctrl+Alt+J",     -- Global Windows toggle shortcut (set "" to disable)
         hotkeys = {                -- Optional global Windows hotkey mappings:
             -- ["Ctrl+Alt+N"] = "cycle_noise",
@@ -29,7 +29,7 @@ return {
         },
     },
 
-    -- ─── Theme Overrides (optional; overrides Caelestia colors if set) ────
+    -- ─── Theme Overrides (optional; overrides system colors if set) ───────
     theme = {
         -- accent = "#FF6600",   -- Uncomment to force classic JBL Electric Orange
     },

@@ -71,9 +71,7 @@ def ensure_platform_lua_config(target_path: Optional[Path] = None) -> tuple[Path
     if created:
         text = dest.read_text(encoding="utf-8")
         if sys.platform.startswith("win"):
-            text = text.replace('anchor = "bottom-left"', 'anchor = "bottom-right"', 1)
-        elif not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-            text = text.replace('anchor = "bottom-left"', 'anchor = "auto"', 1)
+            text = text.replace('anchor = "auto"', 'anchor = "bottom-right"', 1)
         dest.write_text(text, encoding="utf-8")
     return dest, created
 

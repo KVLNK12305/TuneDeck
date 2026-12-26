@@ -191,7 +191,7 @@ if (-not (Test-Path $LuaConfig)) {
     $DefaultLua = Join-Path $RepoDir "jblpc\lua_runtime\default_init.lua"
     if (Test-Path $DefaultLua) {
         $RawLua = Get-Content -Raw -Encoding UTF8 $DefaultLua
-        $WinLua = $RawLua -replace 'anchor = "bottom-left"', 'anchor = "bottom-right"' -replace 'margin_left = 72', 'margin_left = 14'
+        $WinLua = $RawLua -replace 'anchor = "auto"', 'anchor = "bottom-right"' -replace 'margin_left = 72', 'margin_left = 14'
         $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($LuaConfig, $WinLua, $Utf8NoBom)
         Write-Host "Created starter Lua config at $LuaConfig"

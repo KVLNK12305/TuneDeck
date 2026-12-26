@@ -51,6 +51,7 @@ done
 mkdir -p "${CONFIG_DIR}"
 if [[ ! -f "${LUA_CFG}" ]]; then
     cp "${REPO_DIR}/jblpc/lua_runtime/default_init.lua" "${LUA_CFG}"
+    sed -i 's/anchor = "auto", /anchor = "bottom-left", /' "${LUA_CFG}"
     echo "✓ Created starter Lua config at ${LUA_CFG}"
 else
     echo "• Keeping existing Lua config at ${LUA_CFG}"

@@ -27,8 +27,9 @@ def lua_bin():
     return b
 
 
-def test_default_init_lua_loads_cleanly(tmp_path, lua_bin):
+def test_default_init_lua_loads_cleanly(tmp_path, lua_bin, monkeypatch):
     """The bundled default_init.lua must parse and expose sidebar, presets, actions, and hooks."""
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     dest = tmp_path / "init.lua"
     ensure_default_lua_config(dest)
     assert dest.exists()
@@ -37,7 +38,7 @@ def test_default_init_lua_loads_cleanly(tmp_path, lua_bin):
     snap = engine.reload()
 
     assert snap.ok is True, f"Lua error: {snap.error}"
-    assert snap.sidebar.anchor == "bottom-left"
+    assert snap.sidebar.anchor == "auto"
     assert snap.sidebar.width == 350
     assert snap.sidebar.height == 340
     assert snap.sidebar.caelestia_sync is True
@@ -347,3 +348,13 @@ def test_safe_cap_builtin_fallback_is_a_ceiling(isolated_env, tmp_path, cap, cur
     )
     assert err is None
     assert _volume_writes(actions) == expected
+
+
+def test_starter_deck_config_is_desktop_neutral(tmp_path, monkeypatch):
+    from jblpc import lua_engine
+
+    monkeypatch.setattr(lua_engine.sys, "platform", "linux")
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    assert 'anchor = "auto"' in lua_engine.ensure_default_lua_config(tmp_path / "a.lua").read_text()
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "x")
+    assert 'anchor = "bottom-left"' in lua_engine.ensure_default_lua_config(tmp_path / "b.lua").read_text()

@@ -103,17 +103,23 @@ def get_lua_state_path() -> Path:
 
 
 def ensure_default_lua_config(target_path: Optional[Path] = None) -> Path:
-    """Copy the starter init.lua if the user does not have one yet."""
+    """Copy the starter init.lua if the user does not have one yet.
+
+    The starter file is desktop-neutral; Hyprland keeps its bottom-left tray layout.
+    """
     dest = target_path or get_user_lua_path()
     if not dest.exists() and DEFAULT_INIT_PATH.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(DEFAULT_INIT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+        text = DEFAULT_INIT_PATH.read_text(encoding="utf-8")
+        if sys.platform.startswith("linux") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            text = text.replace('anchor = "auto", ', 'anchor = "bottom-left", ', 1)
+        dest.write_text(text, encoding="utf-8")
     return dest
 
 
 @dataclass
 class LuaSidebarConfig:
-    anchor: str = "bottom-left"
+    anchor: str = "auto"
     side: str = "left"
     width: int = 350
     height: int = 340
@@ -406,9 +412,9 @@ class LuaEngine:
             return self.snapshot
 
         sb_raw = raw.get("sidebar") or {}
-        anchor = str(sb_raw.get("anchor", "bottom-left")).lower()
+        anchor = str(sb_raw.get("anchor", "auto")).lower()
         if anchor not in ("auto", "bottom-left", "bottom-right", "top-right", "left", "right"):
-            anchor = "bottom-left"
+            anchor = "auto"
         side = str(sb_raw.get("side", "left" if "left" in anchor else "right")).lower()
         if side not in ("left", "right"):
             side = "left"
