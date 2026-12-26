@@ -27,7 +27,7 @@ from jblpc.protocol import (
 )
 from tests.conftest import FakeRFCOMMSocket
 
-ADDR = "78:20:2E:20:DB:BE"
+ADDR = "AA:BB:CC:00:25:5C"
 
 
 def race_noise_response(mode: int = 0x01) -> bytes:
@@ -79,7 +79,7 @@ def _controller_with(conn: ChannelMapConnection) -> HeadsetController:
 
 
 def _fake_scan(race_channels=(), open_channels=()):
-    def scan(address, skip=(), timeout=1.2):
+    def scan(address, skip=(), timeout=1.2, channels=None):
         results = []
         for ch in [c for c in DEFAULT_PROBE_CHANNELS if c not in skip]:
             is_race = ch in race_channels
@@ -100,7 +100,7 @@ def os_ready():
         patch("jblpc.controller.find_jbl_devices", return_value=[]),
         patch("jblpc.controller.get_active_jbl_device", return_value=None),
         patch("jblpc.controller.get_system_battery_level", return_value=None),
-        patch("jblpc.controller.discover_race_rfcomm_channel", return_value=None),
+        patch("jblpc.controller.browse_rfcomm_services", return_value=[]),
         patch("jblpc.controller.rfcomm_unsupported_reason", return_value=None),
     ):
         yield

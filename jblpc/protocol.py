@@ -39,6 +39,8 @@ from .exceptions import (
     ProtocolError,
 )
 
+from .sdp import browse_rfcomm_services
+
 # ─── Constants ───────────────────────────────────────────────────────────────
 
 RFCOMM_CHANNEL = 21
@@ -56,7 +58,7 @@ def is_valid_mac(address: str) -> bool:
     """Validate Bluetooth MAC address format (XX:XX:XX:XX:XX:XX or XX-XX-...).
 
     Every function that passes an address to an external tool (bluetoothctl,
-    sdptool, PowerShell) must check this first: the PowerShell helpers embed
+    PowerShell) must check this first: the PowerShell helpers embed
     the address in a script string, so an unchecked value is code injection.
     """
     if not address or not isinstance(address, str):
@@ -1130,27 +1132,6 @@ def get_system_battery_level(address: str) -> Optional[int]:
     return None
 
 
-def _parse_sdptool_services(sdp_stdout: str) -> list[dict]:
-    """Parse `sdptool browse` output into `{name, uuids, channel}` records."""
-    services: list[dict] = []
-    cur: Optional[dict] = None
-    for raw_line in (sdp_stdout or "").splitlines():
-        line = raw_line.strip()
-        if line.startswith("Service Name:"):
-            if cur:
-                services.append(cur)
-            cur = {"name": line.split(":", 1)[1].strip(), "uuids": [], "channel": None}
-        elif cur is not None:
-            m_chan = re.match(r"Channel:\s*(\d+)", line)
-            if m_chan:
-                cur["channel"] = int(m_chan.group(1))
-            elif "0x" in line or re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}", line):
-                cur["uuids"].append(line)
-    if cur:
-        services.append(cur)
-    return services
-
-
 _RACE_SERVICE_NAME = re.compile(r"airoha|\brace\b", re.IGNORECASE)
 
 
@@ -1169,32 +1150,19 @@ def race_channel_from_services(services: list[dict]) -> Optional[int]:
     return None
 
 
-def discover_race_rfcomm_channel(address: str, timeout: float = 5.0) -> Optional[int]:
-    """Discover the Airoha RACE RFCOMM channel via SDP (`sdptool browse`) on Linux."""
-    if not is_valid_mac(address) or not sys.platform.startswith("linux") or not shutil.which("sdptool"):
-        return None
-    try:
-        res = subprocess.run(
-            ["sdptool", "browse", address],
-            capture_output=True,
-            timeout=timeout,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if res.returncode != 0 or not res.stdout:
-            return None
-        return race_channel_from_services(_parse_sdptool_services(res.stdout))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        # SDP is only a hint; the connect path falls back to a channel scan.
-        return None
+def inspect_bluetooth_services(address: str, connected: bool = True) -> dict:
+    """Collect OS Bluetooth UUIDs and SDP RFCOMM services for diagnostics.
 
-
-def inspect_bluetooth_services(address: str) -> dict:
-    """Collect OS Bluetooth UUIDs and SDP RFCOMM services for diagnostics."""
+    The device itself is only queried when `connected`; paging one that is
+    switched off just waits for a timeout.
+    """
     info: dict = {"uuids": [], "sdp_services": [], "race_channel": None}
     if not is_valid_mac(address):
         return info
+
+    if connected:
+        info["sdp_services"] = browse_rfcomm_services(address)
+        info["race_channel"] = race_channel_from_services(info["sdp_services"])
 
     if sys.platform.startswith("linux"):
         try:
@@ -1214,22 +1182,6 @@ def inspect_bluetooth_services(address: str) -> dict:
         except Exception:
             pass
 
-        if shutil.which("sdptool"):
-            try:
-                res = subprocess.run(
-                    ["sdptool", "browse", address],
-                    capture_output=True,
-                    timeout=6,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                )
-                if res.returncode == 0 and res.stdout:
-                    services = _parse_sdptool_services(res.stdout)
-                    info["sdp_services"] = services
-                    info["race_channel"] = race_channel_from_services(services)
-            except Exception:
-                pass
     elif sys.platform == "win32":
         try:
             clean_addr = address.replace(":", "").replace("-", "")
@@ -1277,6 +1229,8 @@ def probe_rfcomm_channels(
     The probe only sends the read-only noise-status query. With `stop_on_race`,
     scanning stops at the first channel that answers with RACE frames.
     """
+    from .fastpair import is_fast_pair_greeting  # fastpair imports this module
+
     unsupported = rfcomm_unsupported_reason()
     if unsupported:
         return [{"channel": None, "status": "unsupported", "error": unsupported}]
@@ -1313,15 +1267,18 @@ def probe_rfcomm_channels(
                 pass
             if unsolicited:
                 entry["unsolicited_hex"] = unsolicited.hex(" ")
+                entry["fast_pair"] = is_fast_pair_greeting(unsolicited)
 
-            # 2. Send Airoha RACE OP_NOISE_GET and capture raw reply
-            sock.settimeout(timeout)
-            sock.sendall(probe_req)
+            # 2. Send Airoha RACE OP_NOISE_GET and capture raw reply, unless the
+            #    channel has already identified itself as something else
             reply = b""
-            try:
-                reply = sock.recv(1024)
-            except (socket.timeout, OSError):
-                pass
+            if not entry.get("fast_pair"):
+                sock.settimeout(timeout)
+                sock.sendall(probe_req)
+                try:
+                    reply = sock.recv(1024)
+                except (socket.timeout, OSError):
+                    pass
             if reply:
                 entry["race_probe_hex"] = reply.hex(" ")
 
@@ -1356,13 +1313,16 @@ def find_race_rfcomm_channel(
     address: str,
     skip: tuple[int, ...] = (),
     timeout: float = 1.2,
+    channels: Optional[list[int]] = None,
 ) -> tuple[Optional[int], list[dict]]:
-    """Scan channels 1-30 for the one that answers Airoha RACE.
+    """Probe `channels` (default: all 30) for the one that answers Airoha RACE.
 
+    Pass the channels the device advertises whenever they are known: dialing
+    unadvertised channels has been seen to drop the whole Bluetooth link.
     Returns (channel or None, probe results). Channels in `skip` (already
     tried) are not probed again.
     """
-    order = [c for c in DEFAULT_PROBE_CHANNELS if c not in skip]
+    order = [c for c in (DEFAULT_PROBE_CHANNELS if channels is None else channels) if c not in skip]
     if not order:
         return None, []
     results = probe_rfcomm_channels(address, channels=order, timeout=timeout, stop_on_race=True)
@@ -1412,14 +1372,16 @@ def save_cached_race_channel(address: str, channel: Optional[int]) -> None:
 
 def summarize_race_scan(results: list[dict]) -> str:
     """One-line human summary of a failed RACE channel scan."""
-    open_chs = [str(r["channel"]) for r in results if r.get("status") == "open" and r.get("channel")]
     unsupported = next((r.get("error") for r in results if r.get("status") == "unsupported"), None)
     if unsupported:
         return unsupported
+    if not results:
+        return "the device advertises no channel that could carry it"
+    tried = [r["channel"] for r in results if r.get("channel")]
+    scope = f"scanned RFCOMM channels 1-{RFCOMM_MAX_CHANNEL}" if len(tried) > 15 else (
+        f"tried RFCOMM channel(s) {', '.join(map(str, tried))}"
+    )
+    open_chs = [str(r["channel"]) for r in results if r.get("status") == "open" and r.get("channel")]
     if open_chs:
-        return (
-            f"scanned RFCOMM channels 1-{RFCOMM_MAX_CHANNEL}; channel(s) {', '.join(open_chs)} are open "
-            f"but none answered the Airoha RACE protocol"
-        )
-    return f"scanned RFCOMM channels 1-{RFCOMM_MAX_CHANNEL}; none accepted a connection"
-
+        return f"{scope}; channel(s) {', '.join(open_chs)} are open but none answered the Airoha RACE protocol"
+    return f"{scope}; none accepted a connection"

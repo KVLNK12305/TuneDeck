@@ -242,26 +242,6 @@ class TestTune255NCAndProtocolDiagnostics:
         p_unknown_tws = match_device_profile("JBL TUNE 299NC")
         assert p_unknown_tws.model_id == "generic_jbl_tws"
 
-    def test_discover_race_rfcomm_channel_from_sdptool(self, monkeypatch):
-        import jblpc.protocol as proto
-
-        sample_sdp = (
-            "Service Name: Handsfree\n"
-            "Protocol Descriptor List:\n"
-            "  \"RFCOMM\" (0x0003)\n"
-            "    Channel: 2\n"
-            "Service Name: Airoha RACE\n"
-            "Service Class ID List:\n"
-            "  UUID 128: 5052494d-2dab-0341-6972-6f6861424c45\n"
-            "Protocol Descriptor List:\n"
-            "  \"RFCOMM\" (0x0003)\n"
-            "    Channel: 15\n"
-        )
-        monkeypatch.setattr(proto.sys, "platform", "linux")
-        monkeypatch.setattr(proto.shutil, "which", lambda cmd: "/usr/bin/sdptool" if cmd == "sdptool" else None)
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=sample_sdp)):
-            assert proto.discover_race_rfcomm_channel("AA:BB:CC:DD:EE:FF") == 15
-
     @patch("jblpc.controller.check_device_connected", return_value=True)
     @patch("jblpc.controller.check_device_paired", return_value=True)
     @patch("jblpc.controller.check_bluetooth_adapter_powered")
@@ -312,7 +292,9 @@ class TestTune255NCAndProtocolDiagnostics:
         assert dump["rfcomm_probe"][0]["channel"] == 21
 
     @patch("jblpc.controller.find_race_rfcomm_channel", return_value=(None, []))
-    @patch("jblpc.controller.discover_race_rfcomm_channel", return_value=15)
+    @patch("jblpc.controller.browse_rfcomm_services", return_value=[
+        {"name": "", "uuids": ["5052494d-2dab-0341-6972-6f6861424c45"], "channel": 15},
+    ])
     @patch("jblpc.controller.check_device_connected", return_value=True)
     @patch("jblpc.controller.check_device_paired", return_value=True)
     @patch("jblpc.controller.check_bluetooth_adapter_powered")

@@ -57,7 +57,7 @@ def os_ready():
         patch("jblpc.controller.find_jbl_devices", return_value=[]),
         patch("jblpc.controller.get_active_jbl_device", return_value=None),
         patch("jblpc.controller.get_system_battery_level", return_value=None),
-        patch("jblpc.controller.discover_race_rfcomm_channel", return_value=None),
+        patch("jblpc.controller.browse_rfcomm_services", return_value=[]),
     ):
         yield
 

@@ -5,6 +5,7 @@ Provides robust command handling, exit codes, and clean one-line error reporting
 without raw tracebacks.
 """
 
+import re
 import sys
 import json
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 from rich.text import Text
@@ -30,6 +32,8 @@ from .protocol import (
     RFCOMM_MAX_CHANNEL,
     is_valid_mac,
 )
+from .fastpair import redact_greeting
+from .sdp import vendor_channels
 from .models import list_supported_models
 from .health import BatteryHealthTracker
 from .lock import SingleInstanceLock
@@ -278,6 +282,25 @@ def cmd_scan(controller: HeadsetController) -> int:
     return 0
 
 
+def _redacted_dump(data: dict, address: str) -> str:
+    """Serialize a diagnostic report without anything that identifies this physical device.
+
+    People attach the file to public issues. The first half of the address
+    (the manufacturer prefix) is kept; it is the same for every unit.
+    """
+    data = json.loads(json.dumps(data))
+    for r in data.get("rfcomm_probe", []):
+        if r.get("fast_pair"):
+            r["unsolicited_hex"] = redact_greeting(bytes.fromhex(r["unsolicited_hex"])).hex(" ")
+    text = json.dumps(data, indent=2)
+    octets = re.split("[:-]", address)
+    if len(octets) == 6:
+        for sep in (":", "-", "_", ""):
+            hidden = sep.join(octets[:3] + ["XX"] * 3)
+            text = re.sub(re.escape(sep.join(octets)), hidden, text, flags=re.IGNORECASE)
+    return text
+
+
 def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
     """Run diagnostics on paired Bluetooth devices and export a device profile report."""
     console.print("[bold #FF6600]🔬 Running TuneDeck Device Diagnostics...[/]")
@@ -296,23 +319,35 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
 
     # Diagnose the device that is actually connected, not just the first paired one.
     target = next((d for d in devices if d.get("connected")), devices[0])
-    services = inspect_bluetooth_services(target["address"])
+    services = inspect_bluetooth_services(target["address"], connected=bool(target.get("connected")))
     if services.get("race_channel"):
-        console.print(f"  [cyan]SDP Airoha RACE channel:[/] {services['race_channel']}")
+        console.print(f"  [cyan]Advertised Airoha RACE channel:[/] {services['race_channel']}")
     elif services.get("uuids"):
         console.print(f"  [dim]Advertised Bluetooth UUIDs: {len(services['uuids'])}[/]")
 
+    sdp_services = services.get("sdp_services") or []
+    for svc in sdp_services:
+        label = svc["name"] or ", ".join(svc["uuids"]) or "unnamed"
+        console.print(f"  [dim]• ch {svc['channel']:>2}: {escape(label)}[/]")
+
     probe_results: list[dict] = []
     if probe:
-        console.print(f"\n[bold #FF6600]🔎 Probing RFCOMM channels 1-{RFCOMM_MAX_CHANNEL} (this takes up to ~30s)...[/]")
-        probe_results = probe_rfcomm_channels(target["address"])
+        # Stick to what the device advertises; blind dialing can drop the link.
+        channels = vendor_channels(sdp_services) or None
+        what = f"advertised channels {', '.join(map(str, channels))}" if channels else (
+            f"RFCOMM channels 1-{RFCOMM_MAX_CHANNEL} (this takes up to ~30s)"
+        )
+        console.print(f"\n[bold #FF6600]🔎 Probing {what}...[/]")
+        probe_results = probe_rfcomm_channels(target["address"], channels=channels)
         race_hits = [r for r in probe_results if r.get("race_responded")]
         raw_hits = [r for r in probe_results if r.get("status") == "open" and (r.get("unsolicited_hex") or r.get("race_probe_hex")) and not r.get("race_responded")]
         open_silent = [r for r in probe_results if r.get("status") == "open" and not r.get("unsolicited_hex") and not r.get("race_probe_hex")]
 
         for r in probe_results:
             if r.get("status") == "open":
-                tag = "[green]RACE OK[/]" if r.get("race_responded") else "[yellow]OPEN[/]"
+                tag = "[green]RACE OK[/]" if r.get("race_responded") else (
+                    "[cyan]FAST PAIR (battery/status)[/]" if r.get("fast_pair") else "[yellow]OPEN[/]"
+                )
                 rx = r.get("race_probe_hex") or r.get("unsolicited_hex") or "(0 bytes)"
                 console.print(f"  • ch {r['channel']:>2}: {tag} — rx: [dim]{rx}[/]")
 
@@ -345,9 +380,9 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
     }
     dump_file = Path("jbl_device_diagnostic.json")
     try:
-        with open(dump_file, "w", encoding="utf-8") as f:
-            json.dump(dump_data, f, indent=2)
+        dump_file.write_text(_redacted_dump(dump_data, target["address"]), encoding="utf-8")
         console.print(f"\n[green]✓ Diagnostic dump exported to:[/] [bold]{dump_file}[/]")
+        console.print("[dim]Your device's Bluetooth address has been removed from the file.[/]")
         return 0
     except OSError as e:
         console.print(f"[red]Error saving dump:[/] {e}")

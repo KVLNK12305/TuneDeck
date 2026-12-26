@@ -246,3 +246,10 @@ class HeadsetConnection(BluetoothConnection):
     def receive(self, timeout: float = 2.0):
         # The fake replies synchronously, so a long wait only burns test time.
         return super().receive(timeout=min(timeout, 0.05))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_bluetooth_browse(monkeypatch):
+    """Never query a real device's service directory from the test suite."""
+    monkeypatch.setattr("jblpc.controller.browse_rfcomm_services", lambda *a, **k: [])
+    monkeypatch.setattr("jblpc.protocol.browse_rfcomm_services", lambda *a, **k: [])

@@ -35,7 +35,8 @@ from .protocol import (
     check_device_paired,
     check_bluetooth_adapter_powered,
     get_system_battery_level,
-    discover_race_rfcomm_channel,
+    browse_rfcomm_services,
+    race_channel_from_services,
     find_race_rfcomm_channel,
     get_cached_race_channel,
     save_cached_race_channel,
@@ -43,6 +44,8 @@ from .protocol import (
     is_valid_mac,
     rfcomm_unsupported_reason,
 )
+from .fastpair import FAST_PAIR_UUID, FastPairLink
+from .sdp import channel_for_uuid, vendor_channels
 from .models import (
     DeviceProfile,
     DeviceCategory,
@@ -258,6 +261,8 @@ class HeadsetController:
         # connection (tests, scripts) is used exactly as given.
         self._auto_probe = connection is None
         self._connection: Optional[BluetoothConnection] = connection
+        # Read-only status link, used when the headset has no channel we can control it on.
+        self._status_link: Optional[FastPairLink] = None
         self._driver: Optional[BaseDeviceDriver] = None
         self._listeners: list[Callable[[HeadsetState], None]] = []
         self._log: list[str] = initial_log
@@ -282,7 +287,8 @@ class HeadsetController:
     def connected(self) -> bool:
         if self._simulate:
             return self.state.connected
-        if self.state.connected and self._connection is not None and not self._connection.connected:
+        link = self._status_link or self._connection
+        if self.state.connected and link is not None and not link.connected:
             self.state.connected = False
         return self.state.connected
 
@@ -412,28 +418,35 @@ class HeadsetController:
             )
 
         addr = self.state.bt_address
-        if not self._connection.connected:
-            cached = get_cached_race_channel(addr) if self._auto_probe else None
+        if self._status_link is not None:
+            self._status_link.disconnect()
+            self._status_link = None
+
+        services: list[dict] = []
+        cached = None
+        if not self._connection.connected and self._auto_probe:
+            cached = get_cached_race_channel(addr)
             if cached is not None:
                 if cached != self._connection.channel:
                     self._connection.channel = cached
                     self._add_log(f"↺ Using remembered Airoha RACE channel {cached}")
             else:
-                try:
-                    sdp_ch = discover_race_rfcomm_channel(addr)
-                    if sdp_ch is not None and sdp_ch != self._connection.channel:
-                        self._connection.channel = sdp_ch
-                        self._add_log(f"🔎 SDP detected Airoha RACE on RFCOMM ch {sdp_ch}")
-                except Exception:
-                    pass
+                services = browse_rfcomm_services(addr)
+                race_ch = race_channel_from_services(services)
+                if race_ch is not None:
+                    self._connection.channel = race_ch
+                    self._add_log(f"🔎 Device advertises Airoha RACE on RFCOMM ch {race_ch}")
 
-        success = self._connection.connect()
+        # Dialing a channel the device does not advertise can drop the link, so
+        # skip the default one when its service directory rules it out.
+        first_channel = self._connection.channel
+        dial = not services or first_channel in vendor_channels(services, exclude=(FAST_PAIR_UUID,))
+        success = dial and self._connection.connect()
         if success:
-            self._add_log(f"✓ RFCOMM connection established (ch {self._connection.channel})")
+            self._add_log(f"✓ RFCOMM connection established (ch {first_channel})")
             self._refresh_profile_from_broadcast()
             self._prime_race_session()
-        first_channel = self._connection.channel
-        first_error = None if success else self._connection.last_error
+        first_error = self._connection.last_error if dial and not success else None
         verified = success and getattr(self._connection, "rx_frame_count", 0) > 0
 
         scan_summary = ""
@@ -442,9 +455,13 @@ class HeadsetController:
             and self._auto_probe
             and not (first_error or "").startswith("Permission denied")
         ):
-            found, scan_summary = self._scan_for_race_channel(first_channel)
+            if cached is not None:
+                services = browse_rfcomm_services(addr)
+            found, scan_summary, status_ch = self._scan_for_race_channel(first_channel, dial, services)
             if found:
                 success = verified = True
+            elif self._open_status_link(status_ch, scan_summary):
+                return True
             elif success:
                 # Nothing better found: go back to the channel that did open.
                 self._connection.channel = first_channel
@@ -522,34 +539,101 @@ class HeadsetController:
         self._query_battery()
         self._query_noise_mode()
 
-    def _scan_for_race_channel(self, tried_channel: int) -> tuple[bool, str]:
+    def _scan_for_race_channel(
+        self, first_channel: int, dialed: bool, services: list[dict]
+    ) -> tuple[bool, str, Optional[int]]:
         """Find the RFCOMM channel that answers Airoha RACE and reconnect on it.
 
-        Returns (found, summary-of-failed-scan). On success the channel is
-        remembered so later connects skip the scan.
+        Probes only the channels in `services` when the device's directory is
+        known. Returns (found, summary-of-failed-scan, Fast Pair channel). On
+        success the channel is remembered so later connects skip the scan.
         """
         addr = self.state.bt_address
         self._connection.disconnect()
+        status_ch = channel_for_uuid(services, FAST_PAIR_UUID)
+        channels = vendor_channels(services, exclude=(FAST_PAIR_UUID,)) if services else None
+        if dialed:
+            self._add_log(f"🔎 RFCOMM ch {first_channel} did not answer Airoha RACE")
         self._add_log(
-            f"🔎 RFCOMM ch {tried_channel} did not answer Airoha RACE — scanning channels 1-30…"
+            f"🔎 Trying {'the advertised channels' if services else 'channels 1-30'}…"
         )
         try:
-            ch, results = find_race_rfcomm_channel(addr, skip=(tried_channel,))
+            ch, results = find_race_rfcomm_channel(
+                addr, skip=(first_channel,) if dialed else (), channels=channels
+            )
         except Exception as e:
-            return False, f"channel scan failed: {e}"
+            return False, f"channel scan failed: {e}", status_ch
 
+        if status_ch is None:
+            status_ch = next((r["channel"] for r in results if r.get("fast_pair")), None)
         if ch is not None:
             self._connection.channel = ch
             if self._connection.connect():
+                self._refresh_profile_from_broadcast()
                 self._prime_race_session()
                 if getattr(self._connection, "rx_frame_count", 0) > 0:
                     self._add_log(f"✓ Airoha RACE found on RFCOMM ch {ch} (remembered for next time)")
-                    return True, ""
+                    return True, "", status_ch
                 self._connection.disconnect()
-            return False, f"RFCOMM ch {ch} answered the scan but not the session"
+            return False, f"RFCOMM ch {ch} answered the scan but not the session", status_ch
 
         save_cached_race_channel(addr, None)
-        return False, summarize_race_scan(results)
+        return False, summarize_race_scan(results), status_ch
+
+    # ─── Status-only link (Google Fast Pair) ─────────────────────────────
+
+    def _open_status_link(self, channel: Optional[int], reason: str) -> bool:
+        """Fall back to read-only battery/status when the headset can't be controlled."""
+        if channel is None:
+            return False
+        link = FastPairLink(self.state.bt_address, channel)
+        if not link.connect():
+            self._add_log(f"✗ Status link on ch {channel}: {link.last_error}")
+            return False
+        self._status_link = link
+        self._refresh_profile_from_broadcast()
+        self.state.connected = True
+        self.state.protocol_verified = False
+        self.state.protocol_warning = (
+            f"Battery and status only: {self.state.profile.display_name} did not answer the "
+            f"Airoha RACE control protocol ({reason}), so noise control and EQ are unavailable."
+        )
+        self._add_log(f"✓ Reading status over Google Fast Pair (ch {channel})")
+        self._add_log(f"⚠ {self.state.protocol_warning}")
+        self._query_battery()
+        self._apply_status_link()
+        self._notify()
+        return True
+
+    def _apply_status_link(self) -> bool:
+        """Copy the link's latest values into the state; True if anything changed."""
+        if self._status_link is None:
+            return False
+        status, state = self._status_link.status, self.state
+        new = {
+            "battery_left": status.battery_left,
+            "battery_right": status.battery_right,
+            "battery_case": status.battery_case,
+        }
+        if state.battery_level < 0 and status.battery_level >= 0:
+            new["battery_level"] = status.battery_level
+        if status.firmware:
+            new["firmware_version"] = status.firmware
+        if status.noise_mode is not None:
+            new["noise_mode"] = status.noise_mode
+        changed = any(getattr(state, k) != v for k, v in new.items())
+        for key, value in new.items():
+            setattr(state, key, value)
+        return changed
+
+    def _refuse_on_status_link(self) -> bool:
+        """Reject control commands on a read-only link rather than pretend they worked."""
+        if self._status_link is None:
+            return False
+        self.last_error = self.state.protocol_warning
+        self._add_log(f"✗ {self.last_error}")
+        self._notify()
+        return True
 
     def disconnect(self):
         """Disconnect from the headset."""
@@ -559,6 +643,9 @@ class HeadsetController:
             self._notify()
             return
 
+        if self._status_link is not None:
+            self._status_link.disconnect()
+            self._status_link = None
         if self._connection:
             self._connection.disconnect()
         self.state.connected = False
@@ -590,6 +677,9 @@ class HeadsetController:
             self.last_error = "Device is not connected."
             self._add_log(f"✗ {self.last_error}")
             self._notify()
+            return False
+
+        if self._refuse_on_status_link():
             return False
 
         payload = NOISE_SETTERS.get(mode)
@@ -649,6 +739,11 @@ class HeadsetController:
     def poll(self):
         """Poll for unsolicited incoming notifications (e.g. physical ANC button press on headset)."""
         if self._simulate or not self.state.connected or not self._connection:
+            return
+
+        if self._status_link is not None:
+            if self._status_link.poll() and self._apply_status_link():
+                self._notify()
             return
 
         try:
@@ -776,6 +871,9 @@ class HeadsetController:
             self._add_log(f"✗ {self.last_error}")
             return False
 
+        if self._refuse_on_status_link():
+            return False
+
         if not experimental_commands_enabled():
             self.last_error = f"EQ on hardware is experimental: {EXPERIMENTAL_HINT}."
             self._add_log(f"✗ {self.last_error}")
@@ -848,6 +946,9 @@ class HeadsetController:
             self._notify()
             return False
 
+        if self._refuse_on_status_link():
+            return False
+
         if not experimental_commands_enabled():
             self.last_error = f"EQ on hardware is experimental: {EXPERIMENTAL_HINT}."
             self._add_log(f"✗ {self.last_error}")
@@ -910,6 +1011,9 @@ class HeadsetController:
         if not self.state.connected or not self._connection:
             self.last_error = "Device is not connected."
             self._add_log(f"✗ {self.last_error}")
+            return False
+
+        if self._refuse_on_status_link():
             return False
 
         if not experimental_commands_enabled():
