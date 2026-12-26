@@ -346,6 +346,30 @@ def _restart_daemon() -> bool:
         return False
 
 
+def _git(repo_root: Path, *args: str, timeout: float = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo_root), *args], capture_output=True, text=True, timeout=timeout)
+
+
+def _install_checkout(repo_root: Path) -> Optional[str]:
+    """Install the checkout's dependencies into the environment; returns an error or None."""
+    if shutil.which("uv") and (repo_root / "uv.lock").exists():
+        # --frozen: install what uv.lock says and never rewrite it. A rewritten
+        # lock is a local change, which would block the next update.
+        cmd, label = ["uv", "sync", "--frozen"], "uv sync"
+        if importlib.util.find_spec("PySide6") is not None:
+            # Plain `uv sync` is exact and would uninstall the GUI extra.
+            cmd += ["--extra", "gui"]
+    else:
+        cmd, label = [sys.executable, "-m", "pip", "install", "-e", str(repo_root)], "pip update"
+    try:
+        res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"{label} failed: {exc}"
+    if res.returncode != 0:
+        return f"{label} failed: {(res.stderr or res.stdout or 'unknown error').strip()}"
+    return None
+
+
 def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> UpdateResult:
     """Check for and install the latest TuneDeck revision from GitHub `main`."""
     if check_only:
@@ -372,50 +396,31 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
         if method == "git" and repo_root is not None:
             # Untracked files (e.g. the installer-generated assets/logo.ico) cannot block a
             # fast-forward pull, so only tracked modifications count as "dirty".
-            dirty = subprocess.run(
-                ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=no"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            if dirty.returncode == 0 and dirty.stdout.strip():
-                files = ", ".join(line[3:] for line in dirty.stdout.splitlines()[:5] if line[3:])
+            dirty = _git(repo_root, "status", "--porcelain", "--untracked-files=no")
+            files = [line[3:] for line in dirty.stdout.splitlines() if line[3:]] if dirty.returncode == 0 else []
+            if files == ["uv.lock"]:
+                # uv rewrites its lock file by itself; that is not the user's work.
+                _git(repo_root, "checkout", "HEAD", "--", "uv.lock")
+                files = []
+            if files:
                 return _fail(
-                    "Local uncommitted changes detected in git repo"
-                    f"{f' ({files})' if files else ''}; commit or stash them before updating."
+                    f"Local uncommitted changes detected in git repo ({', '.join(files[:5])}); "
+                    "commit or stash them before updating."
                 )
 
             before = get_installed_commit(method, repo_root)
-            pull = subprocess.run(
-                ["git", "-C", str(repo_root), "pull", "--ff-only"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
+            pull = _git(repo_root, "pull", "--ff-only", timeout=120)
             if pull.returncode != 0:
                 err = (pull.stderr or pull.stdout or "git pull failed").strip()
                 return _fail(f"git pull failed: {err}")
 
             after = get_installed_commit(method, repo_root)
-            if shutil.which("uv") and (repo_root / "uv.lock").exists():
-                sync_cmd = ["uv", "sync"]
-                if importlib.util.find_spec("PySide6") is not None:
-                    # Plain `uv sync` is exact and would uninstall the GUI extra.
-                    sync_cmd += ["--extra", "gui"]
-                sync = subprocess.run(sync_cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=180)
-                if sync.returncode != 0:
-                    err = (sync.stderr or sync.stdout or "uv sync failed").strip()
-                    return _fail(f"uv sync failed: {err}")
-            else:
-                pip_res = subprocess.run(
-                    [sys.executable, "-m", "pip", "install", "-e", str(repo_root), "--no-build-isolation"],
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
-                )
-                if pip_res.returncode != 0:
-                    err = (pip_res.stderr or pip_res.stdout or "pip install failed").strip()
-                    return _fail(f"pip update failed: {err}")
+            error = _install_checkout(repo_root)
+            if error:
+                # Don't leave new code running on old dependencies.
+                if before and before != after and _git(repo_root, "reset", "--keep", before).returncode == 0:
+                    error += f"\nRolled back to the previous version ({before[:7]})."
+                return _fail(error)
 
             changed = before != after
             msg = (

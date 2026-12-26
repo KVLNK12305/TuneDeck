@@ -84,10 +84,10 @@ try {
     $HasUv = [bool](Get-Command uv -ErrorAction SilentlyContinue)
     if ($HasUv) {
         Write-Host "Syncing TuneDeck [gui] environment via uv..."
-        $rc = Invoke-Native -Exe "uv" -Arguments @("sync", "--extra", "gui")
+        $rc = Invoke-Native -Exe "uv" -Arguments @("sync", "--frozen", "--extra", "gui")
         if ($rc -ne 0) {
             Write-Host "Online uv sync failed (exit $rc); retrying offline..." -ForegroundColor Yellow
-            $rc = Invoke-Native -Exe "uv" -Arguments @("sync", "--offline", "--extra", "gui")
+            $rc = Invoke-Native -Exe "uv" -Arguments @("sync", "--frozen", "--offline", "--extra", "gui")
             if ($rc -ne 0) {
                 throw "uv sync failed with exit code $rc."
             }

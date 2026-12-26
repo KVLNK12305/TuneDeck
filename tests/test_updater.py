@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from jblpc import updater
 
@@ -146,3 +149,62 @@ def test_find_venv_script_uses_unresolved_executable_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(updater.sys, "prefix", str(tmp_path / "elsewhere"))
     assert updater._find_venv_script("tunedeck-sidebar") == str(scripts / "tunedeck-sidebar")
     assert updater._find_venv_script("missing") is None
+
+
+# ─── Real git: what a user's checkout actually goes through ─────────────────
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    """(user clone, publish()) with a stubbed dependency install."""
+    for var, val in {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_NAME": "t",
+                     "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}.items():
+        monkeypatch.setenv(var, val)
+    origin, user = tmp_path / "origin", tmp_path / "user"
+
+    def git(*args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def publish(text):
+        (origin / "app.py").write_text(text)
+        (origin / "uv.lock").write_text(f"lock for {text}")
+        git("add", "-A", cwd=origin)
+        git("commit", "-qm", text, cwd=origin)
+
+    origin.mkdir()
+    git("init", "-q", "-b", "main", cwd=origin)
+    publish("v1")
+    git("clone", "-q", str(origin), str(user), cwd=tmp_path)
+    monkeypatch.setattr(updater, "detect_install_method", lambda: ("git", user))
+    monkeypatch.setattr(updater, "_install_checkout", lambda root: None)
+    return user, publish
+
+
+def test_update_survives_a_lock_file_rewritten_by_uv(checkout):
+    user, publish = checkout
+    publish("v2")
+    (user / "uv.lock").write_text("rewritten by uv")
+    res = updater.run_update(restart_daemon=False)
+    assert res.ok and res.updated, res.message
+    assert (user / "app.py").read_text() == "v2"
+    assert (user / "uv.lock").read_text() == "lock for v2"
+
+
+def test_update_never_discards_the_users_own_changes(checkout):
+    user, publish = checkout
+    publish("v2")
+    (user / "uv.lock").write_text("mine")
+    (user / "app.py").write_text("my edit")
+    res = updater.run_update(restart_daemon=False)
+    assert not res.ok and "app.py" in res.message
+    assert (user / "app.py").read_text() == "my edit"
+    assert (user / "uv.lock").read_text() == "mine"
+
+
+def test_failed_install_rolls_back(checkout, monkeypatch):
+    user, publish = checkout
+    publish("v2")
+    monkeypatch.setattr(updater, "_install_checkout", lambda root: "uv sync failed: no network")
+    res = updater.run_update(restart_daemon=False)
+    assert not res.ok and "Rolled back" in res.message
+    assert (user / "app.py").read_text() == "v1"
