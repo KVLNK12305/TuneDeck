@@ -5,9 +5,10 @@
 
 ## 1. Problem
 
-TuneDeck's equalizer command uses an unverified opcode (`OP_EQ_SET = 0x0A01`)
-with a guessed payload `[band_count, gain0, gain1, ...]`. The device never
-acknowledges it, so it stays behind `TUNEDECK_EXPERIMENTAL=1`.
+TuneDeck does not write EQ to the headset. It used to send opcode `0x0A01` with
+a guessed payload `[band_count, gain0, gain1, ...]`; that opcode turned out to
+write the headset's persistent settings, so the command was removed. See
+[jbl_protocol_families.md](jbl_protocol_families.md#race-opcodes-tunedeck-must-not-send).
 
 These notes describe how to find the real format **clean-room**, using only
 traffic between hardware you own and software you are licensed to run.
@@ -80,6 +81,6 @@ capture confirms it.
 
 TuneDeck keeps:
 
-1. The `TUNEDECK_EXPERIMENTAL=1` gate for all EQ and power-off commands.
+1. No EQ writes to hardware, and the `TUNEDECK_EXPERIMENTAL=1` gate for power-off.
 2. Headroom estimation via `jblpc.dsp.calculate_preamp_headroom()`.
-3. Full EQ simulation in the CLI, TUI, and GUI.
+3. An equalizer on the computer instead (`jblpc/host_eq.py`, Linux with PipeWire).

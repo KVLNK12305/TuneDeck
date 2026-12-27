@@ -52,7 +52,8 @@ import DocsIllustration from '../../components/DocsIllustration.astro';
   <ul>
     <li>
       <strong>Headroom Trim:</strong> When boosting positive EQ bands in Audio Studio, TuneDeck
-      calculates pre-amp trim headroom to minimize digital clipping before hardware EQ writeout.
+      calculates pre-amp trim headroom to minimize digital clipping. Curves are saved in TuneDeck; on Linux, PipeWire applies
+      them on the computer. Nothing is written to the headset.
     </li>
     <li>
       <strong><code>TUNEDECK_EXPERIMENTAL=1</code>:</strong> Unverified or model-specific write
@@ -86,8 +87,8 @@ import DocsIllustration from '../../components/DocsIllustration.astro';
         <td><code>system_profiler</code> Bluetooth battery metadata</td>
       </tr>
       <tr>
-        <td><strong>RACE Fallback</strong></td>
-        <td><code>0x0403</code> / <code>0x0402</code> protocol fallback when supported</td>
+        <td><strong>Headset reports</strong></td>
+        <td>Harman Bluetooth LE or read-only Google Fast Pair, when the OS has no reading</td>
       </tr>
     </tbody>
   </table>

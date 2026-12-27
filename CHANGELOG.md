@@ -7,11 +7,33 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 ## [Unreleased]
 
 ### Added
+- The equalizer now works on Linux (PipeWire, WirePlumber 0.5+). It runs on the computer, in front of the connected headset only, and leaves the default output and volume alone.
+- Connected Bluetooth headsets of any brand are supported on Linux with battery, volume and equalizer. No JBL command is ever sent to them.
+- Noise control for headsets that use Harman's Bluetooth LE protocols instead of Airoha RACE: most models since 2021, including the Tune 255NC (#2). Both generations are supported and detected automatically. Built from published captures; not yet confirmed on hardware with TuneDeck itself. Adds `bleak` as a dependency.
+- Left/right battery for other brands that offer Google Fast Pair or the OnePlus/OPPO/realme app protocol, whether each bud is worn (OnePlus/OPPO/realme), and noise control on the OnePlus Nord Buds 3.
+- `headsets` in `init.lua` sets the earbud shape, colour or pictures shown on the dashboard, per headset.
+- `tunedeck-sidebar --noise anc|ambient|talkthru|off` sets the noise mode through the running deck, for keybinds and widgets.
+- Optional headset status in the Media tab of the Caelestia dashboard (`scripts/setup-caelestia-card.sh`), fed by a status file other desktop widgets can read too.
+- The starter `init.lua` also notifies when the headset disconnects, and shows the noise mode when it connects.
+- `docs/research/jbl_protocol_families.md`: which JBL headset uses which control protocol.
+- 19 more model profiles, including the Tune 780NC, Live 780NC and Tour One M3. A newer model such as "Tune Beam 3" is no longer taken for its predecessor.
+- `tunedeck cli diagnose --probe` also tries Bluetooth LE.
 - TuneDeck now asks the headset which RFCOMM channel each service is on (SDP) instead of assuming channel 21. Built in on Linux and Windows; `sdptool` is no longer used.
 - Headsets that do not answer the control protocol but expose Google Fast Pair connect in a read-only mode: left/right/case battery and firmware. Noise and EQ commands are refused with the reason.
 - Linux: BlueZ is queried over D-Bus when `bluetoothctl` is not installed.
 
+### Removed
+- Hardware EQ writes and the RACE battery fallback behind `TUNEDECK_EXPERIMENTAL=1`. Their opcodes were wrong: `0x0A01` writes the headset's persistent settings and `0x0402`/`0x0403` access its flash storage. The equalizer runs on the computer instead (see Added).
+
 ### Fixed
+- Losing the headset (switched off, out of range) is now shown in the GUI and TUI; they kept saying "connected".
+- The GUI no longer reports "Device Powered Off" when the power-off was refused, and the TUI no longer highlights a noise mode the headset did not take.
+- Switching model or simulation mode no longer freezes the GUI, and connecting no longer freezes the TUI. Disconnecting or quitting interrupts a Bluetooth LE connect in progress.
+- The headset is released when the GUI quits or is stopped by systemd, and a CLI command no longer cuts the Bluetooth LE link of a running deck.
+- Two decks can no longer start at once, and `--replace` waits until the old deck has released the headset.
+- Settings saved by two threads at the same moment no longer overwrite each other.
+- Fast Pair battery is read on over-ear models, which report one level instead of three.
+- Headsets are recognised as Airoha RACE by the Airoha serial service too.
 - Channel scans only try channels the headset advertises. Dialing the others could drop the Bluetooth link (seen on a Tune 255NC).
 - `tunedeck update` no longer refuses because uv rewrote `uv.lock`, works with plain pip on Python 3.12+, and rolls back if installing the new version fails.
 - The starter Quick Deck layout no longer assumes Hyprland/Caelestia, and `anchor = "top-right"` no longer lands top-left.

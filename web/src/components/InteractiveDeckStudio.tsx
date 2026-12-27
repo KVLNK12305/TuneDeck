@@ -43,7 +43,7 @@ const MODELS: ModelSpec[] = [
   {
     id: 'tune_230nc_tws',
     name: 'JBL Tune 230NC TWS',
-    category: 'TWS Earbuds · Airoha RACE',
+    category: 'TWS Earbuds · Harman BLE',
     battery: 78,
     trio: { left: 82, right: 78, case: 95 },
     modes: ['ANC', 'Ambient', 'TalkThru', 'Off'],

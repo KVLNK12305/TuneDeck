@@ -14,15 +14,18 @@ listed as **confirmed** has not been checked on real hardware.
 | OS Bluetooth stack: BlueZ `bluetoothctl info` "Battery Percentage", UPower | Single charge level (0–100 %) | **Confirmed** on Linux with a physical headset (commit 494638e) |
 | Windows PnP property `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2` | Single charge level | Untested |
 | macOS `system_profiler SPBluetoothDataType` | Single charge level | Untested |
-| Airoha RACE opcode `0x0403`, then `0x0402` (RFCOMM ch 21) | Fallback single level when the OS reports nothing | **Unverified**: payload layout is a guess; on the test headset `0x0402` returned PMU status bytes, not a percentage (494638e) |
+| Harman BLE report (`aa 25`, or Protocol 4 tags `0d`/`0e`) | Fallback level when the OS reports nothing; the lower bud on earbuds | From published captures; not yet confirmed with TuneDeck |
+| Google Fast Pair message stream | Left/right/case levels when the headset answers no control protocol | Decoded from a Tune 255NC capture |
+
+The Airoha RACE opcodes `0x0403` and `0x0402` are no longer sent: they access
+flash storage and never returned a battery percentage.
 
 TuneDeck queries the OS first because that value is reliable.
 
 ## 2. What Is Not Read
 
-- **TWS per-bud and case levels.** No Left/Right/Case decoding is
-  implemented. TWS devices show a single level on hardware; the trio display
-  exists only in the simulator.
+- **TWS per-bud and case levels over a control protocol.** They are read only
+  over Fast Pair; otherwise TWS devices show a single level on hardware.
 - **Charging state.** It is not decoded from any source.
 - **Cycle count, full-charge or design capacity, voltage, temperature.** No
   known JBL control protocol exposes these, and TuneDeck does not try to read

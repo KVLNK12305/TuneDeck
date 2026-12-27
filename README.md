@@ -5,7 +5,7 @@
 
 # TuneDeck
 
-A terminal, desktop studio, tray deck, and CLI controller for JBL headphones that use the Airoha RACE protocol over Bluetooth RFCOMM.
+A terminal, desktop studio, tray deck, and CLI controller for JBL headphones and earbuds, over the Airoha RACE and Harman Bluetooth LE protocols.
 
 > Independent project. Not affiliated with or endorsed by JBL, Harman, or Samsung. Trademarks belong to their owners.
 
@@ -54,16 +54,18 @@ Tested on real hardware: Linux with a Tune 770NC (maintainer). Windows hardware 
 
 | Feature | Status |
 |---|---|
-| Noise control (ANC / Ambient / TalkThru / Off) | Works on real hardware. Mode changes made on the headset are picked up. |
-| Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). RACE battery query is an unverified fallback. |
-| Equalizer | Experimental. Opcode and payload unverified, no ACK read. Needs `TUNEDECK_EXPERIMENTAL=1`. |
+| Noise control, Airoha models (e.g. Tune 770NC) | Works on real hardware. Mode changes made on the headset are picked up. |
+| Noise control, Bluetooth LE models (e.g. Tune 255NC, Live 770NC, Tune 780NC) | New. Uses commands captured from real headsets, but TuneDeck itself has not been confirmed on one yet. |
+| Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). Bluetooth LE models also report it themselves. |
+| Equalizer | Linux with PipeWire and WirePlumber 0.5+: applied on the computer, for any connected Bluetooth headset, while the deck, Studio or terminal UI is running. Nothing is written to the headset, so it does not affect sound from your phone. Elsewhere, curves can only be edited and saved. |
+| Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand and only implemented for JBL. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | TWS left/right/case battery, firmware | Read over Google Fast Pair, only when the headset does not answer the control protocol. Not yet confirmed on hardware. |
 | Speakers / PartyBox | Different protocol, not implemented. Simulator only. |
 
 | OS | Hardware control |
 |---|---|
-| Linux | Yes (BlueZ, RFCOMM channel 21) |
+| Linux | Yes (BlueZ 5.55+, RFCOMM and Bluetooth LE) |
 | Windows | Yes (native SetupAPI + CoreAudio COM + Win32 global hotkeys) |
 | macOS | Currently untested (simulator supported) |
 
@@ -178,7 +180,7 @@ Supported hotkey targets: `toggle`, `show`, `hide`, `cycle_noise`, `cycle_eq`, `
 | `battery` | Battery level |
 | `health [--json]` | Estimated battery health, cycles and retention trend |
 | `battery-log` | Record a battery reading into the health database |
-| `eq [preset or bands...] [--save]` | View or set EQ (hardware is experimental) |
+| `eq [preset or bands...] [--save]` | View or set EQ (setting needs the deck, Studio or terminal UI open with a curve active) |
 | `poweroff` | Power off headphones (experimental) |
 | `scan` | List paired JBL devices |
 | `models` | List model profiles |
@@ -195,7 +197,7 @@ tunedeck cli eq 5 4 3 2 1 0 -1 -2 -3 -4   # gains in dB, -12 to +12
 
 ## Model profiles
 
-The catalog has 43 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. Over-ear and TWS models are marked as Airoha RACE; portable speakers and PartyBox models are simulator-only. Run `tunedeck cli models` for the full list.
+The catalog has 62 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. JBL headsets use several different control protocols; [this page](docs/research/jbl_protocol_families.md) lists which model uses which. TuneDeck starts from that list and then checks what the headset answers. Portable speakers and PartyBox models are simulator-only. Run `tunedeck cli models` for the full list.
 
 If you own a JBL headset and try this, please open an issue with your model and what worked. `tunedeck cli diagnose` output helps.
 
@@ -204,7 +206,7 @@ If you own a JBL headset and try this, please open an issue with your model and 
 Config lives in `~/.config/tunedeck/config.json` (Linux), `~/Library/Application Support/tunedeck/` (macOS), or `%APPDATA%\tunedeck\` (Windows). Sidebar scripting, hotkeys, and custom actions live in `~/.config/tunedeck/init.lua` (`%APPDATA%\tunedeck\init.lua` on Windows).
 
 - `JBL_BD="AA:BB:CC:DD:EE:FF"` selects a specific device.
-- `TUNEDECK_EXPERIMENTAL=1` enables unverified commands (EQ, power-off).
+- `TUNEDECK_EXPERIMENTAL=1` enables unverified commands (power-off).
 
 ## Tests
 
