@@ -24,10 +24,17 @@ class DeviceCategory(Enum):
 
 class ProtocolFamily(Enum):
     AIROHA_RACE = "Airoha RACE (RFCOMM 21)"
+    HARMAN_BLE = "Harman BLE (AA)"
+    HARMAN_BLE_V4 = "Harman BLE (P4)"
     JBL_PORTABLE = "JBL Portable / PartyBoost"
     PARTYBOX = "JBL PartyBox"
     QUANTUM = "JBL Quantum Gaming"
     GENERIC_BT = "Generic Bluetooth (HFP/A2DP/AVRCP)"
+    # Another brand: battery and EQ come from the OS, and nothing is ever sent to it.
+    OS_ONLY = "Standard Bluetooth"
+
+
+HARMAN_BLE_FAMILIES = (ProtocolFamily.HARMAN_BLE, ProtocolFamily.HARMAN_BLE_V4)
 
 
 class BatteryScheme(Enum):
@@ -132,6 +139,8 @@ class DeviceProfile:
     @property
     def support_label(self) -> str:
         """Short label for model pickers: can TuneDeck control it, or only simulate it?"""
+        if self.protocol_family is ProtocolFamily.OS_ONLY:
+            return "Battery, EQ and noise control" if self.has_anc else "Battery and EQ"
         return "Hardware" if self.is_hardware_supported else "Simulator only"
 
     def matches_name(self, device_name: str) -> bool:
@@ -798,6 +807,25 @@ def match_device_profile(device_name: str) -> DeviceProfile:
     if _SPEAKER_HINT.search(device_name):
         return GENERIC_SPEAKER
     return GENERIC_HEADPHONES
+
+
+def profile_for_device(device: dict) -> DeviceProfile:
+    """Profile of a discovered device; other brands get one without any control protocol."""
+    name = device.get("name", "")
+    if not device.get("other_brand"):
+        return match_device_profile(name)
+    return DeviceProfile(
+        model_id="other_headset",
+        display_name=name or "Bluetooth Headset",
+        name_patterns=[],
+        category=DeviceCategory.TWS if _TWS_HINT.search(name) else DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.OS_ONLY,
+        has_anc=False,
+        has_ambient_aware=False,
+        has_talkthru=False,
+        has_power_off_command=False,
+        has_auto_off_timer=False,
+    )
 
 
 def list_supported_models() -> list[DeviceProfile]:

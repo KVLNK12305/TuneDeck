@@ -18,6 +18,7 @@ dependencies = [
     "platformdirs>=4.0.0",
     "PySide6-Essentials>=6.5.0",
     "dbus-fast>=2.0.0; sys_platform == 'linux'",
+    "bleak>=3.1.0; sys_platform != 'darwin'",
 ]
 
 [project.optional-dependencies]

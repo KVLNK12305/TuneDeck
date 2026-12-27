@@ -151,6 +151,7 @@ OP_BATTERY_PERCENTAGE = 0x0403 # Battery percentage reading (UNVERIFIED; OS batt
 OP_BATTERY_GET = 0x0402        # Battery status / PMU register (UNVERIFIED)
 OP_POWER_OFF = 0x0104          # Power off the device (UNVERIFIED)
 OP_EQ_SET = 0x0A01             # Set EQ (UNVERIFIED; payload format is a guess)
+EQ_UNAVAILABLE = "No safe EQ command is known for this headset."
 
 
 # ─── Frame Building & Parsing ────────────────────────────────────────────────
@@ -560,6 +561,7 @@ def is_jbl_device_name(name: str) -> bool:
 # and 0x075A (HARMAN CO.,LTD.).
 HARMAN_VENDOR_REGEX = re.compile(r"Modalias:\s*bluetooth:v(0057|075A)", re.IGNORECASE)
 AIROHA_RACE_UUID = "5052494d-2dab-0341-6972-6f6861424c45"
+AIROHA_SPP_UUID = "00000000-0000-0000-0099-aabbccddeeff"  # carries RACE too (Tune 770NC)
 
 
 def is_harman_jbl_info(info_stdout: str) -> tuple[bool, str]:
@@ -1166,7 +1168,7 @@ def race_channel_from_services(services: list[dict]) -> Optional[int]:
     for svc in services:
         uuids_blob = " ".join(svc.get("uuids") or []).lower()
         name = svc.get("name") or ""
-        if (AIROHA_RACE_UUID in uuids_blob or _RACE_SERVICE_NAME.search(name)) and svc.get("channel"):
+        if (AIROHA_RACE_UUID in uuids_blob or AIROHA_SPP_UUID in uuids_blob or _RACE_SERVICE_NAME.search(name)) and svc.get("channel"):
             return int(svc["channel"])
     return None
 
