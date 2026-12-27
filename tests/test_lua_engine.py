@@ -358,3 +358,21 @@ def test_starter_deck_config_is_desktop_neutral(tmp_path, monkeypatch):
     assert 'anchor = "auto"' in lua_engine.ensure_default_lua_config(tmp_path / "a.lua").read_text()
     monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "x")
     assert 'anchor = "bottom-left"' in lua_engine.ensure_default_lua_config(tmp_path / "b.lua").read_text()
+
+
+def test_headset_pictures(tmp_path, lua_bin):
+    from tunedeck_gui.device_art import headset_art
+
+    picture = tmp_path / "left bud.png"
+    picture.touch()
+    script = tmp_path / "init.lua"
+    script.write_text(
+        'return { headsets = { { style = "stem" }, "junk", '
+        '{ match = "acme", style = "../x", color = "red\\"/>", left = "' + picture.as_posix() + '", case = "/missing.png" }, '
+        '{ match = "Nord", color = "#EEECE6" } } }'
+    )
+    snap = LuaEngine(script_path=script, lua_binary=lua_bin).reload()
+    assert snap.ok and len(snap.headsets) == 2  # an entry needs a match
+    assert headset_art("Acme Buds", snap.headsets) == {"style": "bean", "color": "#4a4d55", "left": picture.as_uri()}
+    assert headset_art("OnePlus Nord Buds 3", snap.headsets) == {"style": "nord", "color": "#EEECE6"}
+    assert headset_art("JBL Tune Beam", [])["style"] == "stem"

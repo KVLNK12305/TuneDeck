@@ -34,6 +34,13 @@ return {
         -- accent = "#FF6600",   -- Uncomment to force classic JBL Electric Orange
     },
 
+    -- ─── Headset Pictures (Caelestia dashboard; first `match` in the name wins) ─
+    -- style: "nord" (OnePlus Nord Buds), "stem", or "bean" (no stem).
+    -- left / right / case: your own pictures instead, e.g. "~/Pictures/left.png".
+    headsets = {
+        -- { match = "Nord Buds 3", style = "nord", color = "#4a4d55" },
+    },
+
     -- ─── Custom Safe EQ Presets (mini curve selector + full EQ deep-link) ─
     presets = {
         {
@@ -124,14 +131,15 @@ return {
         on_connect = function(event, api)
             local dev = event.device or {}
             local batt = dev.battery and dev.battery >= 0 and (dev.battery .. "%") or "unknown"
-            api.log("Lua on_connect: " .. (dev.name or "JBL Device") .. " (battery: " .. batt .. ")")
-            api.notify("JBL Connected", (dev.name or "Headset") .. " · Battery: " .. batt)
+            api.log("Lua on_connect: " .. (dev.name or "Headset") .. " (battery: " .. batt .. ")")
+            local mode = dev.has_anc and dev.noise_mode and (" · " .. dev.noise_mode) or ""
+            api.notify("Headset Connected", (dev.name or "Headset") .. " · Battery: " .. batt .. mode)
         end,
 
         on_battery = function(event, api)
             local level = event.battery or -1
             if level > 0 and level <= 15 then
-                api.notify("JBL Low Battery", "Battery at " .. level .. "%. Consider charging soon.")
+                api.notify("Headset Battery Low", "Battery at " .. level .. "%. Consider charging soon.")
             end
         end,
 
@@ -150,7 +158,9 @@ return {
         end,
 
         on_disconnect = function(event, api)
+            local dev = event.device or {}
             api.log("Headset disconnected")
+            api.notify("Headset Disconnected", dev.name or "Headset")
         end,
     },
 }

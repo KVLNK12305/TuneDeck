@@ -434,6 +434,7 @@ if mode == 'inspect' then
         ok = true,
         sidebar = cfg.sidebar or {},
         theme = cfg.theme or {},
+        headsets = cfg.headsets or {},
         presets = cfg.presets or {},
         actions = actions_meta,
         hooks = hooks_present,

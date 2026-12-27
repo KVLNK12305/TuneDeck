@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -166,9 +167,31 @@ class LuaConfigSnapshot:
     script_path: str = ""
     sidebar: LuaSidebarConfig = field(default_factory=LuaSidebarConfig)
     theme: dict[str, str] = field(default_factory=dict)
+    headsets: list[dict[str, str]] = field(default_factory=list)
     presets: list[LuaCustomPreset] = field(default_factory=list)
     actions: list[LuaActionButton] = field(default_factory=list)
     hooks: list[str] = field(default_factory=list)
+
+
+HEADSET_STYLES = ("nord", "stem", "bean")
+
+
+def _parse_headsets(raw: Any) -> list[dict[str, str]]:
+    """How headsets are drawn on the desktop: keep the valid fields of each entry that has a `match`."""
+    entries = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("match"), str) or not item["match"].strip():
+            continue
+        entry = {"match": item["match"].strip()}
+        if item.get("style") in HEADSET_STYLES:
+            entry["style"] = item["style"]
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", str(item.get("color"))):
+            entry["color"] = item["color"]
+        for part in ("left", "right", "case"):
+            if isinstance(item.get(part), str) and item[part].strip():
+                entry[part] = os.path.expanduser(item[part].strip())
+        entries.append(entry)
+    return entries
 
 
 class LuaEngine:
@@ -450,6 +473,8 @@ class LuaEngine:
                 if isinstance(v, str):
                     theme[str(k)] = v
 
+        headsets = _parse_headsets(raw.get("headsets"))
+
         presets: list[LuaCustomPreset] = []
         for idx, p in enumerate(raw.get("presets") or []):
             if not isinstance(p, dict):
@@ -501,6 +526,7 @@ class LuaEngine:
             script_path=str(self.script_path),
             sidebar=sidebar,
             theme=theme,
+            headsets=headsets,
             presets=presets,
             actions=actions,
             hooks=hooks,
