@@ -204,10 +204,10 @@ def get_fault_matrix():
             "id": 12,
             "scenario": "Unverified command on hardware",
             "exception_type": "None (command refused)",
-            "injection_point": "jblpc.controller.HeadsetController.set_eq_preset / set_eq_bands / power_off",
+            "injection_point": "jblpc.controller.HeadsetController.power_off",
             "raised": False,
             "where_caught": "experimental_commands_enabled() check before sending",
-            "user_message": "✗ Error: EQ on hardware is experimental: this command uses an unverified protocol opcode; set TUNEDECK_EXPERIMENTAL=1 to send it anyway.",
+            "user_message": "✗ Error: Remote power-off is experimental: this command uses an unverified protocol opcode; set TUNEDECK_EXPERIMENTAL=1 to send it anyway.",
             "exit_code": 1,
         },
         {

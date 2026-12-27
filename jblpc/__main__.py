@@ -84,25 +84,20 @@ def main():
         # Dynamically discover active JBL device at runtime (no hardcoded MACs)
         if not simulate:
             try:
-                from .protocol import get_active_jbl_device, save_config
-                from .models import match_device_profile
+                from .protocol import edit_config, get_active_jbl_device
                 active_dev = get_active_jbl_device()
                 if active_dev and active_dev.get("address"):
                     bt_address = active_dev["address"]
-                    if active_dev.get("connected"):
-                        config["bluetooth_address"] = bt_address
-                        save_config(config)
-                    if not model_name and active_dev.get("name"):
-                        matched = match_device_profile(active_dev["name"])
-                        if matched:
-                            model_name = matched.model_id
+                    if active_dev.get("connected") and not active_dev.get("other_brand"):
+                        with edit_config() as cfg:
+                            cfg["bluetooth_address"] = bt_address
             except Exception:
                 pass
 
         if not bt_address:
             bt_address = config.get("bluetooth_address", "")
 
-        controller = HeadsetController(bt_address=bt_address, simulate=simulate, model=model_name)
+        controller = HeadsetController(bt_address=bt_address, simulate=simulate, model=model_name, run_eq=True)
 
         from .tui.app import run_tui
         run_tui(controller)

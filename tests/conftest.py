@@ -250,6 +250,28 @@ class HeadsetConnection(BluetoothConnection):
 
 @pytest.fixture(autouse=True)
 def _no_real_bluetooth_browse(monkeypatch):
-    """Never query a real device's service directory from the test suite."""
+    """Never query a real device's service directory, or scan over LE, from the test suite."""
+
+    async def nothing_in_range(self, name):
+        return None
+
+    monkeypatch.setattr("jblpc.drivers.harman_ble.HarmanBleDriver._find", nothing_in_range)
     monkeypatch.setattr("jblpc.controller.browse_rfcomm_services", lambda *a, **k: [])
     monkeypatch.setattr("jblpc.protocol.browse_rfcomm_services", lambda *a, **k: [])
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_notifications(tmp_path_factory):
+    """Lua's api.notify runs notify-send; keep it off the developer's desktop, in subprocesses too."""
+    fake = tmp_path_factory.mktemp("bin") / "notify-send"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PATH", str(fake.parent), prepend=os.pathsep)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_audio(monkeypatch):
+    """Never start the equalizer in the developer's own sound system."""
+    monkeypatch.setattr("jblpc.host_eq.unavailable_reason", lambda: "no audio system in tests")

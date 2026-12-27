@@ -304,3 +304,41 @@ async def test_tui_simulation_toggle_button(isolated_env):
 
         await pilot.press("q")
 
+
+
+@pytest.mark.tui
+@pytest.mark.asyncio
+async def test_tui_stays_usable_while_connecting(isolated_env, monkeypatch):
+    """A slow connect runs off the UI thread, and Simulation interrupts it."""
+    controller = HeadsetController(simulate=False, model_id="tune_255nc", bt_address="AA:BB:CC:DD:EE:FF")
+    real_connect = controller.connect
+
+    def slow_connect():
+        if controller.simulating:
+            return real_connect()
+        assert controller.connect_cancelled.wait(10), "never cancelled"
+        controller.last_error = "cancelled"
+        return False
+
+    monkeypatch.setattr(controller, "connect", slow_connect)
+    app = JBLPcApp(controller)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await pilot.pause()  # would hang here if connecting blocked the UI
+        assert app._connecting
+        await pilot.press("m")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert controller.simulating and controller.state.connected
+
+
+@pytest.mark.tui
+@pytest.mark.asyncio
+async def test_tui_does_not_show_a_refused_noise_mode(isolated_env, monkeypatch):
+    controller = HeadsetController(simulate=True, model_id="tune_770nc")
+    app = JBLPcApp(controller)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await pilot.pause()
+        monkeypatch.setattr(controller, "set_noise_mode", lambda mode: False)
+        await pilot.click("#noise-ambient")
+        await pilot.pause()
+        assert app.query_one("#noise-ambient", Button).variant == "default"

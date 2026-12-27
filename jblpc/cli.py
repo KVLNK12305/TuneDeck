@@ -34,7 +34,8 @@ from .protocol import (
 )
 from .fastpair import redact_greeting
 from .sdp import vendor_channels
-from .models import list_supported_models
+from .drivers import HarmanBleDriver
+from .models import list_supported_models, match_device_profile
 from .health import BatteryHealthTracker
 from .lock import SingleInstanceLock
 from .exceptions import (
@@ -140,7 +141,7 @@ def cmd_models(controller: HeadsetController) -> int:
         table.add_row(
             m.display_name,
             m.category.value.split(" ")[0],
-            "Airoha" if "Airoha" in m.protocol_family.value else "Portable",
+            m.protocol_family.value.split(" (RFCOMM")[0],
             anc_str,
             m.eq_type.value,
             "L/R/Case" if m.battery_scheme.value == "tws_trio" else "Single",
@@ -268,7 +269,7 @@ def cmd_poweroff(controller: HeadsetController) -> int:
 
 def cmd_scan(controller: HeadsetController) -> int:
     """Scan for paired JBL devices."""
-    console.print("[bold #FF6600]🔍 Scanning for JBL devices...[/]")
+    console.print("[bold #FF6600]🔍 Looking for headsets...[/]")
     devices = find_jbl_devices()
     if devices:
         table = Table(border_style="#333333")
@@ -301,10 +302,25 @@ def _redacted_dump(data: dict, address: str) -> str:
     return text
 
 
+def _probe_harman_ble(target: dict) -> dict:
+    """Ask the device whether it speaks Harman's BLE control protocol (read-only)."""
+    console.print("[dim]Trying the Bluetooth LE control service...[/]")
+    link = HarmanBleDriver(target["address"], profile=match_device_profile(target["name"]))
+    try:
+        if link.connect():
+            return {"answered": True, "protocol": link.family.value}
+        # The report is shared publicly and the LE side has an address of its own.
+        error = re.sub(r"(?:[0-9A-F]{2}[:_-]){5}[0-9A-F]{2}", "XX", link.last_error or "no answer", flags=re.IGNORECASE)
+        console.print(f"  [dim]• Bluetooth LE: {escape(error)}[/]")
+        return {"answered": False, "error": error}
+    finally:
+        link.disconnect()
+
+
 def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
     """Run diagnostics on paired Bluetooth devices and export a device profile report."""
     console.print("[bold #FF6600]🔬 Running TuneDeck Device Diagnostics...[/]")
-    devices = find_jbl_devices()
+    devices = [d for d in find_jbl_devices() if not d.get("other_brand")]  # --probe sends JBL queries
     if not devices:
         console.print("[yellow]No paired JBL devices found.[/]")
         console.print("[dim]Pair your JBL device via Bluetooth settings and run this command again.[/]")
@@ -331,6 +347,7 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
         console.print(f"  [dim]• ch {svc['channel']:>2}: {escape(label)}[/]")
 
     probe_results: list[dict] = []
+    ble_result: dict = {}
     if probe:
         # Stick to what the device advertises; blind dialing can drop the link.
         channels = vendor_channels(sdp_services) or None
@@ -356,12 +373,14 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
             save_cached_race_channel(target["address"], race_hits[0]["channel"])
             console.print(f"\n[green]✓ Airoha RACE responded on RFCOMM channel(s): {ch_list}[/]")
             console.print(f"[green]  Saved ch {race_hits[0]['channel']} for this device; 'tunedeck' will use it on the next connect.[/]")
+        elif (ble_result := _probe_harman_ble(target))["answered"]:
+            console.print(f"\n[green]✓ {target['name']} is controlled over {ble_result['protocol']}. Noise control works with this model.[/]")
         elif raw_hits:
             console.print(f"\n[yellow]⚠ {target['name']} does not speak Airoha RACE over RFCOMM: {summarize_race_scan(probe_results)}.[/]")
-            console.print("[yellow]  It replied with a different protocol, so noise/EQ control isn't supported for this model yet.[/]")
+            console.print("[yellow]  It replied with a different protocol, so noise control isn't supported for this model yet.[/]")
         elif open_silent:
             console.print(f"\n[yellow]⚠ {target['name']} does not speak Airoha RACE over RFCOMM: {summarize_race_scan(probe_results)}.[/]")
-            console.print("[yellow]  Noise/EQ control isn't supported for this model yet. Battery is still read from the OS.[/]")
+            console.print("[yellow]  Noise control isn't supported for this model yet. Battery is still read from the OS.[/]")
         else:
             console.print("\n[yellow]⚠ No RFCOMM channel accepted a connection. Make sure the device is connected (not only paired) and try again.[/]")
     else:
@@ -376,6 +395,7 @@ def cmd_diagnose(controller: HeadsetController, probe: bool = False) -> int:
         "detected_profile": controller.state.profile.model_id,
         "bluetooth_services": services,
         "rfcomm_probe": probe_results,
+        "harman_ble_probe": ble_result,
         "diagnostics_status": "READY_FOR_COMMUNITY_SUBMISSION",
     }
     dump_file = Path("jbl_device_diagnostic.json")
@@ -500,9 +520,11 @@ def interactive_eq(controller: HeadsetController) -> int:
                 bands[selected] = max(-12, bands[selected] - 1)
                 controller.set_eq_bands(bands)
             elif ch == "\x13":  # Ctrl+S
-                controller.set_eq_bands(bands)
+                applied = controller.set_eq_bands(bands)
+                controller.state.eq_bands = list(bands)
                 controller.save_eq_to_config()
-                console.print("\n[bold green]✓ Equalizer saved to config.json and applied to headset![/]\n")
+                console.print("\n[bold green]✓ Equalizer saved to config.json[/]")
+                console.print("[green]✓ Applied[/]\n" if applied else f"[yellow]Not applied: {controller.last_error}[/]\n")
                 return 0
             elif ch.lower() == "q" or ch == "\x03":  # Q or Ctrl+C
                 console.print("\n[yellow]Interactive EQ closed without saving.[/]\n")
@@ -820,14 +842,9 @@ def run_cli(args: list[str]) -> int:
         if not simulate:
             try:
                 from .protocol import get_active_jbl_device
-                from .models import match_device_profile
                 active_dev = get_active_jbl_device()
                 if active_dev and active_dev.get("address"):
                     bt_address = active_dev["address"]
-                    if not model_name and active_dev.get("name"):
-                        matched = match_device_profile(active_dev["name"])
-                        if matched:
-                            model_name = matched.model_id
             except Exception:
                 pass
 

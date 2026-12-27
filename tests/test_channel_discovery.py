@@ -106,18 +106,18 @@ def test_connect_goes_straight_to_the_advertised_race_channel(os_ready):
 
 @pytest.fixture
 def status_only(os_ready):
-    """A 255NC-like device: Fast Pair on ch 6, nothing answering RACE."""
+    """A 255NC whose BLE control service is out of reach: only Fast Pair on ch 6 is left."""
     stream = StreamSocket()
     ctrl = _controller(_Conn())
-    scan_results = [{"channel": 4, "status": "open", "race_responded": False}]
     services = _services((HFP_UUID, 2), ("0000beef-0000-1000-8000-00805f9b34fb", 4), (FAST_PAIR_UUID, 6))
     with (
         patch("jblpc.controller.browse_rfcomm_services", return_value=services),
-        patch("jblpc.controller.find_race_rfcomm_channel", return_value=(None, scan_results)) as scan,
+        patch("jblpc.controller.find_race_rfcomm_channel", return_value=(None, [])) as scan,
+        patch("jblpc.drivers.harman_ble.HarmanBleDriver.connect", return_value=False),
         patch("jblpc.fastpair.socket.socket", return_value=stream),
     ):
         assert ctrl.connect() is True
-        assert scan.call_args.kwargs["channels"] == [4]
+        scan.assert_not_called()  # a BLE-controlled model has no RFCOMM channel worth probing
     return ctrl, stream
 
 
@@ -129,7 +129,7 @@ def test_uncontrollable_device_still_connects_for_battery(status_only):
     assert (s.battery_left, s.battery_right, s.battery_case, s.battery_level) == (100, 99, 74, 99)
     assert s.firmware_version == "0.1.4.0"
     assert s.protocol_verified is False
-    assert "noise control and EQ are unavailable" in s.protocol_warning
+    assert "noise control is unavailable" in s.protocol_warning
 
 
 def test_status_link_refuses_control_instead_of_faking_success(status_only, monkeypatch):
@@ -137,7 +137,6 @@ def test_status_link_refuses_control_instead_of_faking_success(status_only, monk
     ctrl, stream = status_only
     before, sent = ctrl.state.noise_mode, list(stream.sent)
     assert ctrl.set_noise_mode(NoiseMode.ANC) is False
-    assert ctrl.set_eq_bands([0] * len(ctrl.state.eq_bands)) is False
     assert "unavailable" in ctrl.last_error
     assert ctrl.state.noise_mode == before
     assert stream.sent == sent

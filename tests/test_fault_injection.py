@@ -210,7 +210,7 @@ def test_fault_partial_frame(isolated_env):
 # 12. Unverified command on hardware
 @pytest.mark.fault
 def test_fault_unverified_command_blocked(isolated_env, monkeypatch):
-    """EQ and power-off use unverified opcodes; nothing is sent unless TUNEDECK_EXPERIMENTAL=1."""
+    """EQ is never sent; power-off uses an unverified opcode and needs TUNEDECK_EXPERIMENTAL=1."""
     from jblpc.protocol import EQPreset
 
     monkeypatch.delenv("TUNEDECK_EXPERIMENTAL", raising=False)
@@ -221,14 +221,15 @@ def test_fault_unverified_command_blocked(isolated_env, monkeypatch):
     controller.state.connected = True
 
     assert controller.set_eq_preset(EQPreset.BASS) is False
-    assert "TUNEDECK_EXPERIMENTAL" in controller.last_error
     assert controller.set_eq_bands([0] * 10) is False
     assert controller.power_off() is False
     assert "TUNEDECK_EXPERIMENTAL" in controller.last_error
     assert fake_sock.sent_data == []
 
     monkeypatch.setenv("TUNEDECK_EXPERIMENTAL", "1")
-    assert controller.set_eq_preset(EQPreset.BASS) is True
+    assert controller.set_eq_preset(EQPreset.BASS) is False
+    assert fake_sock.sent_data == []
+    assert controller.power_off() is True
     assert len(fake_sock.sent_data) == 1
 
 

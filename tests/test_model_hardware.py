@@ -2,14 +2,14 @@
 Hardware-path contract per model, against a frame-level fake headset.
 
 Simulation tests (test_models.py) prove the capability gating; these prove
-what actually goes over RFCOMM for every cataloged model:
+what actually goes over RFCOMM for every cataloged Airoha RACE model
+(test_harman_ble.py covers the Bluetooth LE ones):
 
 - connect() verifies the RACE session whether or not the headset sends a
   greeting frame (regression: priming queries were skipped during connect,
   so greeting-less headsets were marked unverified and rescanned each time),
 - noise commands are the exact documented frames and are confirmed,
-- unverified opcodes (EQ, power-off) never leave the host without
-  TUNEDECK_EXPERIMENTAL=1, and carry the documented payload when they do,
+- EQ is never sent, and power-off (unverified) only with TUNEDECK_EXPERIMENTAL=1,
 - models without a hardware protocol refuse to connect and dial nothing.
 """
 
@@ -19,13 +19,12 @@ from unittest.mock import patch
 
 import pytest
 
-from jblpc.controller import PRESET_CURVES, HeadsetController, supported_noise_modes
-from jblpc.models import SUPPORTED_MODELS, DeviceProfile
+from jblpc.controller import HeadsetController, supported_noise_modes
+from jblpc.models import SUPPORTED_MODELS, DeviceProfile, ProtocolFamily
 from jblpc.protocol import (
     NOISE_SETTERS,
     OP_BATTERY_GET,
     OP_BATTERY_PERCENTAGE,
-    OP_EQ_SET,
     OP_NOISE_GET,
     OP_NOISE_GET_PAYLOAD,
     OP_NOISE_SET,
@@ -38,8 +37,10 @@ from jblpc.protocol import (
 from tests.conftest import FakeRaceHeadset, HeadsetConnection
 
 ADDR = "AA:BB:CC:DD:EE:01"
-RACE_MODELS = [p for p in SUPPORTED_MODELS if p.is_hardware_supported]
-SIM_ONLY_MODELS = [p for p in SUPPORTED_MODELS if not p.is_hardware_supported]
+RACE_MODELS = [p for p in SUPPORTED_MODELS if p.protocol_family is ProtocolFamily.AIROHA_RACE]
+SIM_ONLY_MODELS = [
+    p for p in SUPPORTED_MODELS if p.protocol_family in (ProtocolFamily.JBL_PORTABLE, ProtocolFamily.PARTYBOX)
+]
 
 
 def _id(p: DeviceProfile) -> str:
@@ -120,8 +121,9 @@ def test_silent_headset_triggers_scan_and_warns(os_ready, isolated_env):
     assert get_cached_race_channel(ADDR) is None
 
 
-def test_battery_opcodes_never_sent_without_experimental(os_ready, isolated_env):
-    """0x0403/0x0402 hit unverified PMU registers; the OS battery path is the default."""
+def test_storage_opcodes_are_never_sent(os_ready, isolated_env, monkeypatch):
+    """0x0402/0x0403 are flash storage access, not a battery query."""
+    monkeypatch.setenv("TUNEDECK_EXPERIMENTAL", "1")
     ctrl, headset = connected(RACE_MODELS[0])
     ctrl.get_battery()
     assert not {OP_BATTERY_PERCENTAGE, OP_BATTERY_GET} & set(headset.sent_opcodes())
@@ -175,34 +177,21 @@ def test_noise_command_on_dead_link_reports_error(os_ready, isolated_env):
 # ─── Experimental (unverified) opcodes ──────────────────────────────────────
 
 
-@pytest.mark.parametrize("profile", [p for p in RACE_MODELS if p.supports_eq], ids=_id)
-def test_eq_is_gated_then_sent_with_documented_payload(profile, os_ready, isolated_env, monkeypatch):
-    ctrl, headset = connected(profile)
-    n = profile.eq_type.band_count
-    bands = [(-5 if i % 2 else 7) for i in range(n)]
-
-    assert ctrl.set_eq_bands(bands) is False
-    assert ctrl.set_eq_preset(EQPreset.BASS) is False
-    assert "TUNEDECK_EXPERIMENTAL=1" in ctrl.last_error
-    assert headset.sent == [], "unverified EQ opcode must not leave the host"
-    assert ctrl.state.eq_bands == [0] * n
-
-    monkeypatch.setenv("TUNEDECK_EXPERIMENTAL", "1")
-    assert ctrl.set_eq_bands(bands) is True
-    expected = bytes([n] + [b & 0xFF for b in bands])
-    assert headset.sent[-1] == build_request(OP_EQ_SET, expected)
-    assert ctrl.state.eq_preset is EQPreset.CUSTOM
-
-    assert ctrl.set_eq_preset(EQPreset.BASS) is True
-    assert headset.sent[-1] == build_request(OP_EQ_SET, bytes([EQPreset.BASS.value]))
-    assert ctrl.state.eq_bands == PRESET_CURVES[n][EQPreset.BASS]
+@pytest.mark.parametrize("experimental", ["", "1"])
+def test_eq_sends_nothing_to_the_headset(experimental, os_ready, isolated_env, monkeypatch):
+    """The old EQ opcode (0x0A01) writes the headset's persistent settings."""
+    monkeypatch.setenv("TUNEDECK_EXPERIMENTAL", experimental)
+    ctrl, headset = connected(RACE_MODELS[0])
+    monkeypatch.setattr("jblpc.controller.HostEq.apply", lambda self, gains: None)
+    assert ctrl.set_eq_bands([3] * 10) and ctrl.set_eq_preset(EQPreset.BASS)
+    assert headset.sent == []
 
 
 @pytest.mark.parametrize("value", ["", "0", "true", "yes", " 2"])
 def test_experimental_gate_requires_exactly_one(value, os_ready, isolated_env, monkeypatch):
     monkeypatch.setenv("TUNEDECK_EXPERIMENTAL", value)
     ctrl, headset = connected(RACE_MODELS[0])
-    assert ctrl.set_eq_bands([1] * RACE_MODELS[0].eq_type.band_count) is False
+    assert ctrl.power_off() is False
     assert headset.sent == []
 
 
@@ -259,9 +248,14 @@ def test_race_models_are_labelled_hardware(profile):
 
 @pytest.mark.parametrize("profile", SUPPORTED_MODELS, ids=_id)
 def test_driver_matches_protocol_family(profile, isolated_env):
-    from jblpc.drivers import AirohaRaceDriver, JblPortableDriver
+    from jblpc.drivers import AirohaRaceDriver, GenericBtDriver, HarmanBleDriver, JblPortableDriver
 
     with patch("jblpc.controller.find_jbl_devices", return_value=[]):
         ctrl = HeadsetController(bt_address=ADDR, model_id=profile.model_id)
-    expected = AirohaRaceDriver if profile.is_hardware_supported else JblPortableDriver
+    expected = {
+        ProtocolFamily.AIROHA_RACE: AirohaRaceDriver,
+        ProtocolFamily.HARMAN_BLE: HarmanBleDriver,
+        ProtocolFamily.HARMAN_BLE_V4: HarmanBleDriver,
+        ProtocolFamily.GENERIC_BT: GenericBtDriver,
+    }.get(profile.protocol_family, JblPortableDriver)
     assert isinstance(ctrl.driver, expected)

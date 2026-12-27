@@ -4,11 +4,12 @@ Device profile registry and model definitions for JBL devices.
 Capability profiles for JBL devices (Tune, Live, Tour, Club, Wave/Vibe TWS,
 and portable speakers), matched by broadcast name. Profiles drive which
 controls the UI shows; they are compiled from public product specs, not
-tested against each model. Hardware control is only implemented for the
-Airoha RACE protocol family; speaker/PartyBox profiles work in --sim only.
+tested against each model. JBL headsets do not share one control protocol: see
+ProtocolFamily and docs/research/jbl_protocol_families.md. Speaker/PartyBox
+profiles work in --sim only.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 import re
 from typing import Optional
@@ -23,6 +24,8 @@ class DeviceCategory(Enum):
 
 
 class ProtocolFamily(Enum):
+    """How a model is controlled. For headsets this is only where connect() starts
+    looking: the services the device exposes decide."""
     AIROHA_RACE = "Airoha RACE (RFCOMM 21)"
     HARMAN_BLE = "Harman BLE (AA)"
     HARMAN_BLE_V4 = "Harman BLE (P4)"
@@ -134,7 +137,7 @@ class DeviceProfile:
     @property
     def is_hardware_supported(self) -> bool:
         """Whether TuneDeck can drive this model over Bluetooth (not just --sim)."""
-        return self.protocol_family is ProtocolFamily.AIROHA_RACE
+        return self.protocol_family in (ProtocolFamily.AIROHA_RACE, *HARMAN_BLE_FAMILIES)
 
     @property
     def support_label(self) -> str:
@@ -170,6 +173,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 760NC",
         name_patterns=[r"JBL\s*TUNE\s*760NC", r"TUNE\s*760NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.GENERIC_BT,
         has_anc=True,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -180,6 +184,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 720BT",
         name_patterns=[r"JBL\s*TUNE\s*720BT", r"TUNE\s*720BT"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=False,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -190,6 +195,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 710BT",
         name_patterns=[r"JBL\s*TUNE\s*710BT", r"TUNE\s*710BT"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.GENERIC_BT,
         has_anc=False,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -210,6 +216,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 660NC",
         name_patterns=[r"JBL\s*TUNE\s*660NC", r"TUNE\s*660NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.GENERIC_BT,
         has_anc=True,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -220,6 +227,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 520BT",
         name_patterns=[r"JBL\s*TUNE\s*520BT", r"TUNE\s*520BT"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=False,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -230,6 +238,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 510BT",
         name_patterns=[r"JBL\s*TUNE\s*510BT", r"TUNE\s*510BT"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.GENERIC_BT,
         has_anc=False,
         has_ambient_aware=False,
         has_talkthru=False,
@@ -244,6 +253,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live 770NC",
         name_patterns=[r"JBL\s*LIVE\s*770NC", r"LIVE\s*770NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=True,
         has_ambient_aware=True,
         has_talkthru=True,
@@ -255,6 +265,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live 670NC",
         name_patterns=[r"JBL\s*LIVE\s*670NC", r"LIVE\s*670NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=True,
         has_ambient_aware=True,
         has_talkthru=True,
@@ -266,6 +277,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live 660NC",
         name_patterns=[r"JBL\s*LIVE\s*660NC", r"LIVE\s*660NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=True,
         has_ambient_aware=True,
         has_talkthru=True,
@@ -276,6 +288,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live 460NC",
         name_patterns=[r"JBL\s*LIVE\s*460NC", r"LIVE\s*460NC"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=True,
         has_ambient_aware=True,
         has_talkthru=True,
@@ -286,8 +299,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="tour_one_m2",
         display_name="JBL Tour One M2",
-        name_patterns=[r"JBL\s*TOUR\s*ONE\s*M2", r"TOUR\s*ONE\s*M2", r"JBL\s*TOUR\s*ONE"],
+        name_patterns=[r"JBL\s*TOUR\s*ONE\s*M2", r"TOUR\s*ONE\s*M2", r"JBL\s*TOUR\s*ONE(?!\s*M[3-9])"],
         category=DeviceCategory.OVER_EAR,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         has_anc=True,
         has_ambient_aware=True,
         has_talkthru=True,
@@ -301,6 +315,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 255NC",
         name_patterns=[r"JBL\s*TUNE\s*255NC", r"TUNE\s*255NC"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -313,6 +328,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 245NC",
         name_patterns=[r"JBL\s*TUNE\s*245NC", r"TUNE\s*245NC"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -325,6 +341,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 235NC",
         name_patterns=[r"JBL\s*TUNE\s*235NC", r"TUNE\s*235NC"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -338,6 +355,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 230NC TWS",
         name_patterns=[r"JBL\s*TUNE\s*230NC", r"TUNE\s*230NC"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -351,6 +369,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune 130NC TWS",
         name_patterns=[r"JBL\s*TUNE\s*130NC", r"TUNE\s*130NC"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -364,6 +383,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune Beam 2",
         name_patterns=[r"JBL\s*TUNE\s*BEAM\s*2", r"TUNE\s*BEAM\s*2"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -375,8 +395,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="tune_beam",
         display_name="JBL Tune Beam",
-        name_patterns=[r"JBL\s*TUNE\s*BEAM", r"TUNE\s*BEAM"],
+        name_patterns=[r"JBL\s*TUNE\s*BEAM(?!\s*\d)", r"TUNE\s*BEAM(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -390,6 +411,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune Buds 2",
         name_patterns=[r"JBL\s*TUNE\s*BUDS\s*2", r"TUNE\s*BUDS\s*2"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -401,8 +423,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="tune_buds",
         display_name="JBL Tune Buds",
-        name_patterns=[r"JBL\s*TUNE\s*BUDS", r"TUNE\s*BUDS"],
+        name_patterns=[r"JBL\s*TUNE\s*BUDS(?!\s*\d)", r"TUNE\s*BUDS(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -415,6 +438,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tune Flex 2",
         name_patterns=[r"JBL\s*TUNE\s*FLEX\s*2", r"TUNE\s*FLEX\s*2"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -426,8 +450,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="tune_flex",
         display_name="JBL Tune Flex",
-        name_patterns=[r"JBL\s*TUNE\s*FLEX", r"TUNE\s*FLEX"],
+        name_patterns=[r"JBL\s*TUNE\s*FLEX(?!\s*\d)", r"TUNE\s*FLEX(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -441,6 +466,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live Pro 2 TWS",
         name_patterns=[r"JBL\s*LIVE\s*PRO\s*2", r"LIVE\s*PRO\s*2"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -454,6 +480,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live Beam 3",
         name_patterns=[r"JBL\s*LIVE\s*BEAM\s*3", r"LIVE\s*BEAM\s*3"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -480,6 +507,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Live Flex 3",
         name_patterns=[r"JBL\s*LIVE\s*FLEX\s*3", r"LIVE\s*FLEX\s*3"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -506,6 +534,7 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         display_name="JBL Tour Pro 2",
         name_patterns=[r"JBL\s*TOUR\s*PRO\s*2", r"TOUR\s*PRO\s*2"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=True,
         has_ambient_aware=True,
@@ -517,8 +546,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="wave_beam",
         display_name="JBL Wave / Vibe Beam",
-        name_patterns=[r"JBL\s*WAVE\s*BEAM", r"JBL\s*VIBE\s*BEAM", r"WAVE\s*BEAM"],
+        name_patterns=[r"JBL\s*WAVE\s*BEAM(?!\s*\d)", r"JBL\s*VIBE\s*BEAM(?!\s*\d)", r"WAVE\s*BEAM(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=False,
         has_ambient_aware=True,
@@ -530,8 +560,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="wave_flex",
         display_name="JBL Wave / Vibe Flex",
-        name_patterns=[r"JBL\s*WAVE\s*FLEX", r"JBL\s*VIBE\s*FLEX", r"WAVE\s*FLEX"],
+        name_patterns=[r"JBL\s*WAVE\s*FLEX(?!\s*\d)", r"JBL\s*VIBE\s*FLEX(?!\s*\d)", r"WAVE\s*FLEX(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=False,
         has_ambient_aware=True,
@@ -543,8 +574,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="wave_buds",
         display_name="JBL Wave / Vibe Buds",
-        name_patterns=[r"JBL\s*WAVE\s*BUDS", r"JBL\s*VIBE\s*BUDS", r"WAVE\s*BUDS"],
+        name_patterns=[r"JBL\s*WAVE\s*BUDS(?!\s*\d)", r"JBL\s*VIBE\s*BUDS(?!\s*\d)", r"WAVE\s*BUDS(?!\s*\d)"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=False,
         has_ambient_aware=True,
@@ -556,8 +588,9 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
     DeviceProfile(
         model_id="endurance_peak_3",
         display_name="JBL Endurance Peak 3",
-        name_patterns=[r"JBL\s*ENDURANCE\s*PEAK", r"ENDURANCE\s*PEAK"],
+        name_patterns=[r"JBL\s*ENDURANCE\s*PEAK(?!\s*[4-9])", r"ENDURANCE\s*PEAK(?!\s*[4-9])"],
         category=DeviceCategory.TWS,
+        protocol_family=ProtocolFamily.HARMAN_BLE,
         battery_scheme=BatteryScheme.TWS_TRIO,
         has_anc=False,
         has_ambient_aware=True,
@@ -695,6 +728,36 @@ SUPPORTED_MODELS: list[DeviceProfile] = [
         has_auracast=True,
         has_lightshow=True,
     ),
+]
+
+def _variant(base_id: str, model_id: str, name: str, family: ProtocolFamily, **changes) -> DeviceProfile:
+    """A model with the same controls as `base_id` but its own name and protocol."""
+    base = next(m for m in SUPPORTED_MODELS if m.model_id == base_id)
+    pattern = r"\s*".join(name.replace("Wave / Vibe", "(WAVE|VIBE)").split())
+    return replace(base, model_id=model_id, display_name=f"JBL {name}", name_patterns=[pattern],
+                   protocol_family=family, **changes)
+
+
+SUPPORTED_MODELS += [
+    _variant("tune_770nc", "tune_775nc", "Tune 775NC", ProtocolFamily.AIROHA_RACE),
+    _variant("wave_beam", "wave_beam_2", "Wave / Vibe Beam 2", ProtocolFamily.AIROHA_RACE, has_anc=True),
+    _variant("live_770nc", "live_775nc", "Live 775NC", ProtocolFamily.HARMAN_BLE),
+    _variant("live_670nc", "live_675nc", "Live 675NC", ProtocolFamily.HARMAN_BLE),
+    _variant("wave_buds", "wave_buds_2", "Wave / Vibe Buds 2", ProtocolFamily.HARMAN_BLE, has_anc=True),
+    _variant("wave_flex", "wave_flex_2", "Wave / Vibe Flex 2", ProtocolFamily.HARMAN_BLE, has_anc=True),
+    _variant("tune_770nc", "tune_780nc", "Tune 780NC", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_670nc", "tune_680nc", "Tune 680NC", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_720bt", "tune_730bt", "Tune 730BT", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_520bt", "tune_530bt", "Tune 530BT", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("live_770nc", "live_780nc", "Live 780NC", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("live_670nc", "live_680nc", "Live 680NC", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tour_one_m2", "tour_one_m3", "Tour One M3", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_beam_2", "tune_beam_3", "Tune Beam 3", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_buds_2", "tune_buds_3", "Tune Buds 3", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("tune_flex_2", "tune_flex_3", "Tune Flex 3", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("live_beam_3", "live_beam_4", "Live Beam 4", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("live_buds_3", "live_buds_4", "Live Buds 4", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("live_flex_3", "live_flex_4", "Live Flex 4", ProtocolFamily.HARMAN_BLE_V4),
 ]
 
 # ─── Fallback Profiles for Unrecognized Models ──────────────────────────────

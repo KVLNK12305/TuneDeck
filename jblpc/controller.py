@@ -8,8 +8,9 @@ for development/testing without the actual headset.
 import os
 from contextlib import nullcontext
 import random
+import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional, Callable
 from enum import Enum
 
@@ -23,12 +24,9 @@ from .protocol import (
     OP_NOISE_SET,
     OP_NOISE_GET,
     OP_NOISE_GET_PAYLOAD,
-    OP_BATTERY_PERCENTAGE,
-    OP_BATTERY_GET,
     OP_POWER_OFF,
-    OP_EQ_SET,
+    edit_config,
     load_config,
-    save_config,
     find_jbl_devices,
     get_active_jbl_device,
     check_device_connected,
@@ -44,14 +42,17 @@ from .protocol import (
     is_valid_mac,
     rfcomm_unsupported_reason,
 )
+from .host_eq import HostEq
 from .fastpair import FAST_PAIR_UUID, FastPairLink
+from .oppo import OPPO_UUID, OppoLink
 from .sdp import channel_for_uuid, vendor_channels
 from .models import (
     DeviceProfile,
     DeviceCategory,
     BatteryScheme,
+    HARMAN_BLE_FAMILIES,
     ProtocolFamily,
-    match_device_profile,
+    profile_for_device,
     resolve_profile,
     SUPPORTED_MODELS,
 )
@@ -63,12 +64,12 @@ from .exceptions import (
     UnsupportedCommandError,
 )
 from .health import BatteryHealthTracker
-from .drivers import get_driver_for_profile, BaseDeviceDriver
+from .drivers import get_driver_for_profile, BaseDeviceDriver, HarmanBleDriver
 from .dsp import calculate_preamp_headroom
 
 
 def experimental_commands_enabled() -> bool:
-    """Whether commands with unverified opcodes (EQ, power-off) may be sent to hardware."""
+    """Whether commands with unverified opcodes (power-off) may be sent to hardware."""
     return os.environ.get("TUNEDECK_EXPERIMENTAL", "").strip() == "1"
 
 
@@ -78,6 +79,7 @@ EXPERIMENTAL_HINT = (
 )
 
 EQ_GAIN_LIMIT_DB = 12
+BRAND_LINK_RETRY_S = 60  # between tries to reopen another brand's status link
 
 # Preset curves per band layout (dB per band, low to high). Keyed by band
 # count rather than EQType so a profile with custom labels still gets curves.
@@ -138,7 +140,11 @@ class HeadsetState:
     battery_left: int = -1
     battery_right: int = -1
     battery_case: int = -1
+    charging: tuple[str, ...] = ()  # parts a status link reports as charging
+    wear_left: str = ""  # "ear", "out", "case"; empty when not reported
+    wear_right: str = ""
     noise_mode: NoiseMode = NoiseMode.OFF
+    noise_mode_reported: bool = False  # a read-only link told us the mode
     eq_preset: EQPreset = EQPreset.FLAT
     eq_bands: list[int] = field(default_factory=lambda: [0] * 10)
     device_name: str = "JBL Tune 770NC"
@@ -197,7 +203,9 @@ class HeadsetController:
         model: Optional[str] = None,
         model_id: Optional[str] = None,
         connection: Optional[BluetoothConnection] = None,
+        run_eq: bool = False,
     ):
+        """`run_eq`: host the equalizer in this process (for the long-running UIs)."""
         model_name = model or model_id
         explicit_empty = (bt_address == "")
 
@@ -207,15 +215,8 @@ class HeadsetController:
         if not simulate and bt_address is None:
             try:
                 active_dev = get_active_jbl_device()
-                # Prioritize currently connected JBL device over static/cached address
-                if active_dev and active_dev.get("connected"):
+                if active_dev and active_dev.get("address"):
                     bt_address = active_dev["address"]
-                    if not model_name and active_dev.get("name"):
-                        model_name = active_dev["name"]
-                elif not bt_address and active_dev and active_dev.get("address"):
-                    bt_address = active_dev["address"]
-                    if not model_name and active_dev.get("name"):
-                        model_name = active_dev["name"]
             except Exception as e:
                 self._discovery_error = str(e)
 
@@ -223,20 +224,13 @@ class HeadsetController:
             bt_address = ""
 
         # 2. If address given but no model name, check paired list to resolve model
-        if not model_name and bt_address and not simulate:
-            try:
-                for dev in find_jbl_devices():
-                    if dev.get("address", "").upper() == bt_address.upper():
-                        model_name = dev.get("name", "")
-                        break
-            except Exception:
-                pass
+        if not model_name and bt_address and not simulate and not active_dev:
+            active_dev = self._find_paired(bt_address)
 
-        profile = None
         if model_name:
             profile = resolve_profile(model_name)
         elif active_dev and active_dev.get("name"):
-            profile = match_device_profile(active_dev["name"])
+            profile = profile_for_device(active_dev)
         else:
             profile = SUPPORTED_MODELS[0]
 
@@ -255,7 +249,10 @@ class HeadsetController:
             device_name=profile.display_name,
             profile=profile,
             eq_bands=initial_bands,
+            eq_preset=EQPreset.CUSTOM if any(initial_bands) else EQPreset.FLAT,
         )
+        self._run_eq = run_eq
+        self._eq: Optional[HostEq] = None
         self._simulate = simulate
         # Only auto-scan for the RACE channel on connections we own; an injected
         # connection (tests, scripts) is used exactly as given.
@@ -263,6 +260,11 @@ class HeadsetController:
         self._connection: Optional[BluetoothConnection] = connection
         # Read-only status link, used when the headset has no channel we can control it on.
         self._status_link: Optional[FastPairLink] = None
+        self._brand_link_retry = 0.0
+        # Control link of headsets that use Harman's BLE protocol instead of RACE.
+        self._ble: Optional[HarmanBleDriver] = None
+        self._opening: Optional[HarmanBleDriver] = None  # a BLE link still being set up
+        self.connect_cancelled = threading.Event()
         self._driver: Optional[BaseDeviceDriver] = None
         self._listeners: list[Callable[[HeadsetState], None]] = []
         self._log: list[str] = initial_log
@@ -285,12 +287,23 @@ class HeadsetController:
 
     @property
     def connected(self) -> bool:
-        if self._simulate:
+        if self._simulate or self._os_only:
             return self.state.connected
-        link = self._status_link or self._connection
+        link = self._ble or self._status_link or self._connection
         if self.state.connected and link is not None and not link.connected:
             self.state.connected = False
         return self.state.connected
+
+    @property
+    def _os_only(self) -> bool:
+        return self.state.profile.protocol_family is ProtocolFamily.OS_ONLY
+
+    @staticmethod
+    def _find_paired(address: str) -> Optional[dict]:
+        try:
+            return next((d for d in find_jbl_devices() if d.get("address", "").upper() == address.upper()), None)
+        except Exception:
+            return None
 
     @property
     def is_connected(self) -> bool:
@@ -300,9 +313,13 @@ class HeadsetController:
         """Update active profile and reconfigure state."""
         self.state.profile = profile
         self.state.device_name = profile.display_name
-        self.state.eq_bands = [0] * len(profile.eq_band_frequencies)
+        if self._simulate or len(self.state.eq_bands) != len(profile.eq_band_frequencies):
+            self.state.eq_bands = [0] * len(profile.eq_band_frequencies)
+            self.state.eq_preset = EQPreset.FLAT
         if not self._simulate and (self.state.bt_address or self._connection is not None):
-            self._driver = get_driver_for_profile(self.state.bt_address, profile=profile, connection=self._connection)
+            self._driver = self._ble or get_driver_for_profile(
+                self.state.bt_address, profile=profile, connection=self._connection
+            )
         self._notify()
 
     def add_listener(self, callback: Callable[[HeadsetState], None]):
@@ -332,8 +349,41 @@ class HeadsetController:
 
     # ─── Connection ──────────────────────────────────────────────────────
 
+    def cancel_connect(self) -> None:
+        """Make a connect() running in another thread give up early.
+
+        Stays in force until the caller clears `connect_cancelled`.
+        shortcut: an RFCOMM channel scan is not interrupted, it runs to its end.
+        """
+        self.connect_cancelled.set()
+        link = self._opening
+        if link is not None:
+            link.cancel()
+
     def connect(self) -> bool:
-        """Connect to the device."""
+        """Connect to the device, and make it sound like the EQ curve on screen."""
+        ok = self._connect()
+        if ok and not self._simulate and self._run_eq and self.state.profile.supports_eq:
+            error = self._apply_eq(self.state.eq_bands) if any(self.state.eq_bands) else None
+            if error:
+                self._add_log(f"⚠ {error}")
+        return ok
+
+    def _apply_eq(self, bands: list[int]) -> Optional[str]:
+        """Equalize this headset's sound on the computer. Returns None on success, else the reason."""
+        labels = self.state.profile.eq_band_frequencies
+        if self._eq is not None and len(self._eq.freqs) != len(labels):
+            self._stop_eq()
+        if self._eq is None:
+            self._eq = HostEq(self.state.bt_address, labels, own=self._run_eq)
+        return self._eq.apply(bands)
+
+    def _stop_eq(self) -> None:
+        if self._eq is not None:
+            self._eq.stop()
+            self._eq = None
+
+    def _connect(self) -> bool:
         self.last_error = None
 
         if self._simulate:
@@ -402,11 +452,27 @@ class HeadsetController:
             self._add_log(f"✗ {self.last_error}")
             return False
 
-        if self.state.profile.protocol_family != ProtocolFamily.AIROHA_RACE:
+        # Whatever model was picked: never speak a JBL protocol to another brand.
+        device = self._find_paired(self.state.bt_address)
+        if device and device.get("other_brand") and not self._os_only:
+            self.set_profile(profile_for_device(device))
+        self._close_links()
+        if self._os_only:
+            self._open_brand_link()
+            self.state.connected = True
+            self.state.protocol_warning = ""
+            self._add_log(f"✓ {self.state.device_name}: {self.state.profile.support_label}")
+            self._query_battery()
+            self._apply_status_link()
+            self._notify()
+            return True
+
+        family = self.state.profile.protocol_family
+        if not self.state.profile.is_hardware_supported and family is not ProtocolFamily.GENERIC_BT:
             self.last_error = (
                 f"Hardware control for {self.state.profile.display_name} "
                 f"({self.state.profile.protocol_family.value}) is not implemented; "
-                f"only Airoha RACE headphones and earbuds are supported. Use --sim to explore the UI."
+                f"only headphones and earbuds are supported. Use --sim to explore the UI."
             )
             self._add_log(f"✗ {self.last_error}")
             return False
@@ -418,9 +484,6 @@ class HeadsetController:
             )
 
         addr = self.state.bt_address
-        if self._status_link is not None:
-            self._status_link.disconnect()
-            self._status_link = None
 
         services: list[dict] = []
         cached = None
@@ -436,6 +499,8 @@ class HeadsetController:
                 if race_ch is not None:
                     self._connection.channel = race_ch
                     self._add_log(f"🔎 Device advertises Airoha RACE on RFCOMM ch {race_ch}")
+                elif family in HARMAN_BLE_FAMILIES:
+                    return self._connect_harman_ble(channel_for_uuid(services, FAST_PAIR_UUID))
 
         # Dialing a channel the device does not advertise can drop the link, so
         # skip the default one when its service directory rules it out.
@@ -460,6 +525,8 @@ class HeadsetController:
             found, scan_summary, status_ch = self._scan_for_race_channel(first_channel, dial, services)
             if found:
                 success = verified = True
+            elif self._open_ble_link() is None:
+                return True
             elif self._open_status_link(status_ch, scan_summary):
                 return True
             elif success:
@@ -483,7 +550,7 @@ class HeadsetController:
                 if scan_summary:
                     warn = (
                         f"Connected on RFCOMM ch {ch}, but {self.state.profile.display_name} never replied "
-                        f"in the Airoha RACE protocol ({scan_summary}). Noise/EQ controls may not respond."
+                        f"in the Airoha RACE protocol ({scan_summary}). Noise control may not respond."
                     )
                 elif unparsed:
                     hex_preview = unparsed[:16].hex(" ")
@@ -494,7 +561,7 @@ class HeadsetController:
                 else:
                     warn = (
                         f"Connected on RFCOMM ch {ch}, but device sent 0 Airoha RACE frames — "
-                        f"noise/EQ controls may not respond. Run: tunedeck cli diagnose --probe"
+                        f"noise control may not respond. Run: tunedeck cli diagnose --probe"
                     )
                 self.state.protocol_warning = warn
                 self._add_log(f"⚠ {warn}")
@@ -502,7 +569,7 @@ class HeadsetController:
             if scan_summary:
                 self.last_error = (
                     f"Couldn't reach {self.state.profile.display_name} over the Airoha RACE protocol: "
-                    f"{scan_summary}. Noise/EQ control isn't available for this model yet."
+                    f"{scan_summary}. Noise control isn't available for this model yet."
                 )
                 if first_error:
                     self._add_log(f"✗ ch {first_channel}: {first_error}")
@@ -517,15 +584,11 @@ class HeadsetController:
 
     def _refresh_profile_from_broadcast(self) -> None:
         """Re-match the profile from the device's broadcast name, if it is visible."""
-        try:
-            for dev in find_jbl_devices():
-                if dev.get("address", "").upper() == self.state.bt_address.upper():
-                    matched = match_device_profile(dev.get("name", ""))
-                    if matched and matched.model_id != self.state.profile.model_id:
-                        self.set_profile(matched)
-                    break
-        except Exception:
-            pass
+        device = self._find_paired(self.state.bt_address)
+        if device:
+            matched = profile_for_device(device)
+            if matched.model_id != self.state.profile.model_id:
+                self.set_profile(matched)
 
     def _prime_race_session(self) -> None:
         """Drain the greeting frames and read initial state on a fresh RFCOMM session."""
@@ -580,11 +643,61 @@ class HeadsetController:
         save_cached_race_channel(addr, None)
         return False, summarize_race_scan(results), status_ch
 
+    # ─── Harman BLE control link ─────────────────────────────────────────
+
+    def _connect_harman_ble(self, status_channel: Optional[int]) -> bool:
+        """Connect a headset known to use Harman's BLE protocol; no RFCOMM channel is probed."""
+        error = self._open_ble_link()
+        if error is None or self._open_status_link(status_channel, error):
+            return True
+        self.last_error = f"Couldn't control {self.state.profile.display_name} over Bluetooth LE: {error}."
+        self._add_log(f"✗ {self.last_error}")
+        self._notify()
+        return False
+
+    def _open_ble_link(self) -> Optional[str]:
+        """Open the Harman BLE control link. Returns None on success, else the reason."""
+        self._refresh_profile_from_broadcast()
+        self._add_log("🔎 Looking for the headset's Bluetooth LE control service…")
+        link = HarmanBleDriver(self.state.bt_address, profile=self.state.profile)
+        self._opening = link
+        if self.connect_cancelled.is_set():
+            link.cancel()
+        try:
+            opened = link.connect()
+        finally:
+            self._opening = None
+        if not opened:
+            self._add_log(f"✗ Bluetooth LE: {link.last_error}")
+            return link.last_error or "no answer"
+        self._ble = self._driver = link
+        self.state.connected = True
+        self.state.protocol_verified = True
+        self.state.protocol_warning = ""
+        self._add_log(f"✓ Connected over {link.family.value}")
+        self._apply_driver_events()
+        self._query_battery()
+        self._notify()
+        return None
+
+    def _apply_driver_events(self) -> bool:
+        """Copy what the BLE link reported into the state; True if anything changed."""
+        link, changed = self._ble, False
+        for event in link.poll_events() if link is not None else []:
+            if event.event_type == "noise_mode" and event.data["mode"] != self.state.noise_mode:
+                self.state.noise_mode = event.data["mode"]
+                self._add_log(f"🔇 Headset mode: {MODE_NAMES[self.state.noise_mode]}")
+                changed = True
+            elif event.event_type == "battery" and event.data["level"] != self.state.battery_level:
+                self.state.battery_level = event.data["level"]
+                changed = True
+        return changed
+
     # ─── Status-only link (Google Fast Pair) ─────────────────────────────
 
     def _open_status_link(self, channel: Optional[int], reason: str) -> bool:
         """Fall back to read-only battery/status when the headset can't be controlled."""
-        if channel is None:
+        if channel is None or self.connect_cancelled.is_set():
             return False
         link = FastPairLink(self.state.bt_address, channel)
         if not link.connect():
@@ -595,8 +708,8 @@ class HeadsetController:
         self.state.connected = True
         self.state.protocol_verified = False
         self.state.protocol_warning = (
-            f"Battery and status only: {self.state.profile.display_name} did not answer the "
-            f"Airoha RACE control protocol ({reason}), so noise control and EQ are unavailable."
+            f"Battery and status only: {self.state.profile.display_name} did not answer a "
+            f"control protocol ({reason}), so noise control is unavailable."
         )
         self._add_log(f"✓ Reading status over Google Fast Pair (ch {channel})")
         self._add_log(f"⚠ {self.state.protocol_warning}")
@@ -604,6 +717,44 @@ class HeadsetController:
         self._apply_status_link()
         self._notify()
         return True
+
+    def _open_brand_link(self) -> None:
+        """Another brand's left/right battery and noise mode, when it offers a way to read them."""
+        self._brand_link_retry = time.monotonic() + BRAND_LINK_RETRY_S
+        services = browse_rfcomm_services(self.state.bt_address)
+        for uuid, link_type in ((OPPO_UUID, OppoLink), (FAST_PAIR_UUID, FastPairLink)):
+            channel = channel_for_uuid(services, uuid)
+            if channel is None or self.connect_cancelled.is_set():
+                continue
+            link = link_type(self.state.bt_address, channel)
+            if link.connect():
+                self._status_link = link
+                self._offer_noise_modes(link.noise_modes)
+                return
+            self._add_log(f"✗ Status link on ch {channel}: {link.last_error}")
+
+    def _offer_noise_modes(self, modes: tuple[NoiseMode, ...]) -> None:
+        """Let the UI show exactly the modes another brand's open link can select."""
+        self.state.profile = replace(
+            self.state.profile,
+            has_anc=NoiseMode.ANC in modes,
+            has_ambient_aware=NoiseMode.AMBIENT_AWARE in modes,
+        )
+
+    def _close_links(self) -> None:
+        """Close the read-only and Bluetooth LE links and forget what they reported."""
+        if self._status_link is not None:
+            self._status_link.disconnect()
+            self._status_link = None
+        if self._ble is not None:
+            self._ble.disconnect()
+            self._ble = None
+        self.state.battery_left = self.state.battery_right = self.state.battery_case = -1
+        self.state.charging = ()
+        self.state.wear_left = self.state.wear_right = ""
+        self.state.noise_mode_reported = False
+        if self._os_only:
+            self._offer_noise_modes(())
 
     def _apply_status_link(self) -> bool:
         """Copy the link's latest values into the state; True if anything changed."""
@@ -614,6 +765,10 @@ class HeadsetController:
             "battery_left": status.battery_left,
             "battery_right": status.battery_right,
             "battery_case": status.battery_case,
+            "charging": status.charging,
+            "wear_left": status.wear_left,
+            "wear_right": status.wear_right,
+            "noise_mode_reported": status.noise_mode is not None,
         }
         if state.battery_level < 0 and status.battery_level >= 0:
             new["battery_level"] = status.battery_level
@@ -643,11 +798,10 @@ class HeadsetController:
             self._notify()
             return
 
-        if self._status_link is not None:
-            self._status_link.disconnect()
-            self._status_link = None
+        self._close_links()
         if self._connection:
             self._connection.disconnect()
+        self._stop_eq()
         self.state.connected = False
         self._add_log("✓ Disconnected")
         self._notify()
@@ -679,8 +833,21 @@ class HeadsetController:
             self._notify()
             return False
 
-        if self._refuse_on_status_link():
+        brand_link = self._status_link if self._os_only else None
+        if brand_link is None and self._refuse_on_status_link():
             return False
+
+        if self._ble is not None or brand_link is not None:
+            link = brand_link or self._ble
+            success = link.set_noise_mode(mode)
+            if success:
+                self.state.noise_mode = mode
+                self._add_log(f"🔇 Noise mode → {MODE_NAMES[mode]}")
+            else:
+                self.last_error = link.last_error
+                self._add_log(f"✗ {self.last_error}")
+            self._notify()
+            return success
 
         payload = NOISE_SETTERS.get(mode)
         if payload is None:
@@ -741,6 +908,29 @@ class HeadsetController:
         if self._simulate or not self.state.connected or not self._connection:
             return
 
+        gone = not check_device_connected(self.state.bt_address) if self._os_only else not self.connected
+        if gone:  # the link dropped (headset off, out of range)
+            self.disconnect()
+            self.last_error = "Connection to the headset was lost."
+            self._add_log(f"✗ {self.last_error}")
+            self._notify()
+            return
+
+        if self._ble is not None:
+            if self._apply_driver_events():
+                self._notify()
+            return
+
+        if self._os_only and (self._status_link is None or not self._status_link.connected):
+            # The headset itself is still there: keep it connected and try the link again later.
+            had_link = self._status_link is not None
+            self._close_links()
+            if time.monotonic() >= self._brand_link_retry:
+                self._open_brand_link()
+            if self._apply_status_link() or had_link:
+                self._notify()
+            return
+
         if self._status_link is not None:
             if self._status_link.poll() and self._apply_status_link():
                 self._notify()
@@ -795,26 +985,11 @@ class HeadsetController:
                 self._add_log(f"🔋 Battery: {self.state.battery_level}%")
                 return
 
-        # 2. Fallback to RFCOMM battery telemetry only when experimental opcodes are enabled
-        # (0x0403 / 0x0402 hit unverified PMU registers that can trigger firmware resets).
-        if not experimental_commands_enabled():
-            return
-        if not self._connection or not self._connection.connected:
-            return
-
-        frames = self._connection.send_and_receive(OP_BATTERY_PERCENTAGE, timeout=1.0)
-        for frame in frames:
-            if frame.battery_level is not None:
-                self.state.battery_level = frame.battery_level
-                self._add_log(f"🔋 Battery: {self.state.battery_level}%")
-                return
-
-        frames = self._connection.send_and_receive(OP_BATTERY_GET, timeout=1.0)
-        for frame in frames:
-            if frame.battery_level is not None and frame.battery_level > 10:
-                self.state.battery_level = frame.battery_level
-                self._add_log(f"🔋 Battery: {self.state.battery_level}%")
-                break
+        # 2. Harman BLE headsets report it themselves; RACE has no known safe query.
+        level = self._ble.get_battery() if self._ble is not None else None
+        if level is not None:
+            self.state.battery_level = level
+            self._add_log(f"🔋 Battery: {level}%")
 
     # ─── Noise Query ─────────────────────────────────────────────────────
 
@@ -859,41 +1034,24 @@ class HeadsetController:
 
         preset_bands = self._preset_bands_for_profile(p, preset)
 
+        if not self._eq_applied(preset_bands):
+            return False
+        self.state.eq_preset = preset
+        self.state.eq_bands = preset_bands
+        self._add_log(f"🎚️ EQ preset → {EQ_PRESET_NAMES.get(preset, 'Custom')}")
+        self._notify()
+        return True
+
+    def _eq_applied(self, bands: list[int]) -> bool:
+        """Apply `bands` for real (nothing to do in the simulator); on failure says why."""
         if self._simulate:
-            self.state.eq_preset = preset
-            self.state.eq_bands = preset_bands
-            self._add_log(f"🎚️ EQ preset → {EQ_PRESET_NAMES.get(preset, 'Custom')}")
-            self._notify()
             return True
-
-        if not self.state.connected or not self._connection:
-            self.last_error = "Device is not connected."
-            self._add_log(f"✗ {self.last_error}")
-            return False
-
-        if self._refuse_on_status_link():
-            return False
-
-        if not experimental_commands_enabled():
-            self.last_error = f"EQ on hardware is experimental: {EXPERIMENTAL_HINT}."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
-
-        payload = bytes([int(preset.value)])
-        success = self._connection.send_command(OP_EQ_SET, payload)
-        if success:
-            # Sent, but the device does not acknowledge OP_EQ_SET, so it is unconfirmed.
-            self.state.eq_preset = preset
-            self.state.eq_bands = preset_bands
-            self._add_log(f"🎚️ EQ preset → {EQ_PRESET_NAMES.get(preset, 'Custom')} (sent, unconfirmed)")
-            self._notify()
+        self.last_error = self._apply_eq(bands) if self.state.connected else "Device is not connected."
+        if self.last_error is None:
             return True
-        else:
-            self.last_error = self._connection.last_error or "Failed to send EQ command."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
+        self._add_log(f"✗ {self.last_error}")
+        self._notify()
+        return False
 
     def cycle_eq_preset(self) -> Optional[EQPreset]:
         """Cycle through standard EQ presets (Flat -> Jazz -> Vocal -> Bass -> Club)."""
@@ -933,51 +1091,21 @@ class HeadsetController:
             self._add_log(f"✗ {self.last_error}")
             return False
 
-        if self._simulate:
-            self.state.eq_bands = bands
-            self.state.eq_preset = EQPreset.CUSTOM
-            self._add_log(f"🎚️ Custom EQ: {bands}")
-            self._notify()
-            return True
-
-        if not self.state.connected or not self._connection:
-            self.last_error = "Device is not connected."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
+        if not self._eq_applied(bands):
             return False
-
-        if self._refuse_on_status_link():
-            return False
-
-        if not experimental_commands_enabled():
-            self.last_error = f"EQ on hardware is experimental: {EXPERIMENTAL_HINT}."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
-
-        # UNVERIFIED layout: [band count, gain0, gain1, ...], gains as int8 two's complement.
-        payload = bytes([len(bands)] + [b & 0xFF for b in bands])
-        success = self._connection.send_command(OP_EQ_SET, payload)
-        if success:
-            self.state.eq_bands = bands
-            self.state.eq_preset = EQPreset.CUSTOM
-            self._add_log(f"🎚️ Custom EQ: {bands} (sent, unconfirmed)")
-            self._notify()
-            return True
-        else:
-            self.last_error = self._connection.last_error or "Failed to send custom EQ command."
-            self._add_log(f"✗ {self.last_error}")
-            self._notify()
-            return False
+        self.state.eq_bands = bands
+        self.state.eq_preset = EQPreset.CUSTOM
+        self._add_log(f"🎚️ Custom EQ: {bands}")
+        self._notify()
+        return True
 
     def save_eq_to_config(self) -> bool:
         """Persist active EQ preset and band levels to the user's config.json."""
         self.last_error = None
         try:
-            cfg = load_config()
-            cfg["eq_bands"] = list(self.state.eq_bands)
-            cfg["eq_preset"] = self.state.eq_preset_name
-            save_config(cfg)
+            with edit_config() as cfg:
+                cfg["eq_bands"] = list(self.state.eq_bands)
+                cfg["eq_preset"] = self.state.eq_preset_name
             self._add_log("💾 Equalizer curve saved to config.json")
             return True
         except Exception as e:
@@ -1016,6 +1144,13 @@ class HeadsetController:
         if self._refuse_on_status_link():
             return False
 
+        if self._ble is not None:
+            self._ble.power_off()
+            self.last_error = self._ble.last_error
+            self._add_log(f"✗ {self.last_error}")
+            self._notify()
+            return False
+
         if not experimental_commands_enabled():
             self.last_error = f"Remote power-off is experimental: {EXPERIMENTAL_HINT}."
             self._add_log(f"✗ {self.last_error}")
@@ -1026,6 +1161,7 @@ class HeadsetController:
         if success:
             self._add_log("⚡ Power off command sent (unconfirmed)")
             self.state.connected = False
+            self._stop_eq()
             self._connection.disconnect()
         else:
             self.last_error = self._connection.last_error or "Failed to send power off command."

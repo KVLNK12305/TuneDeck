@@ -86,6 +86,7 @@ def _extract_device_props(props: dict) -> dict:
         "connected": _unpack_variant(props.get("Connected", False)),
         "paired": _unpack_variant(props.get("Paired", False)),
         "modalias": _unpack_variant(props.get("Modalias", "")),
+        "icon": _unpack_variant(props.get("Icon", "")),
     }
 
 

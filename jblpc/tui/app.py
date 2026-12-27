@@ -12,6 +12,8 @@ A gorgeous Textual-based TUI with:
 Color scheme: JBL's signature orange (#FF6600) on dark backgrounds.
 """
 
+import threading
+
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, ScrollableContainer
 from textual.widgets import (
@@ -224,8 +226,8 @@ class NoiseControlWidget(Static):
         if mode == NoiseMode.TALKTHRU and not p.has_talkthru:
             return
 
-        self.controller.set_noise_mode(mode)
-        self.current_mode = mode
+        if self.controller.set_noise_mode(mode):
+            self.current_mode = mode
 
 
 class EQBandSlider(Static):
@@ -452,7 +454,8 @@ class EQWidget(Static):
         }
         preset = preset_map.get(event.button.id)
         if preset is not None:
-            self.controller.set_eq_preset(preset)
+            if not self.controller.set_eq_preset(preset):
+                return
             self.update_bands(self.controller.state.eq_bands)
             self._update_header()
             # Highlight active preset
@@ -772,6 +775,8 @@ class JBLPcApp(App):
         super().__init__(**kwargs)
         self.controller = controller
         self._refresh_timer: Optional[Timer] = None
+        self._connecting = False
+        self._toggle_after_connect = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -810,9 +815,7 @@ class JBLPcApp(App):
         if self.controller.simulating:
             self.controller.connect()
         elif self.controller.state.bt_address:
-            connected = self.controller.connect()
-            if not connected:
-                self.controller._add_log(f"⚠ Could not connect to {self.controller.state.bt_address}: {self.controller.last_error or 'Device unreachable'}")
+            self._connect()
         else:
             self.controller._add_log("⚠ No paired JBL device detected. Press 'Scan' or '🧪 Simulation'.")
 
@@ -821,9 +824,52 @@ class JBLPcApp(App):
         # Periodic refresh
         self._refresh_timer = self.set_interval(2.0, self._periodic_refresh)
 
-    def _on_state_change(self, state: HeadsetState):
-        """Called when controller state changes."""
+    def on_unmount(self):
+        self.controller.cancel_connect()  # quitting must not wait for a slow connect
+
+    def _connect(self):
+        """Connect in a worker thread: finding a headset can take most of a minute."""
+        if self.controller.simulating:
+            self.controller.connect()
+            return
+        if self._connecting:
+            self.notify("Still connecting…", severity="warning")
+            return
+        self._connecting = True
+        self.controller.connect_cancelled.clear()
+        self.run_worker(self._connect_worker, thread=True)
+
+    def _connect_worker(self):
+        ctrl = self.controller
+        try:
+            if not ctrl.connect():
+                ctrl._add_log(f"⚠ Could not connect to {ctrl.state.bt_address}: {ctrl.last_error or 'Device unreachable'}")
+            elif ctrl.connect_cancelled.is_set():
+                ctrl.disconnect()
+        except Exception as e:
+            ctrl._add_log(f"⚠ Could not connect: {e}")
+        finally:
+            self._connecting = False
+            self.call_later(self._connect_finished)
+
+    def _connect_finished(self):
         self._update_all()
+        if self._toggle_after_connect:
+            self._toggle_after_connect = False
+            self.action_toggle_simulation()
+
+    def _disconnect(self):
+        if self._connecting:
+            self.controller.cancel_connect()  # the worker cleans up
+        else:
+            self.controller.disconnect()
+
+    def _on_state_change(self, state: HeadsetState):
+        """Called when controller state changes, possibly from the connect worker."""
+        if threading.get_ident() == self._thread_id:
+            self._update_all()
+        else:
+            self.call_later(self._update_all)
 
     def _update_all(self):
         """Update all widgets from controller state."""
@@ -887,7 +933,7 @@ class JBLPcApp(App):
 
     def _periodic_refresh(self):
         """Periodic state refresh."""
-        if self.controller.state.connected:
+        if self.controller.state.connected and not self._connecting:
             if self.controller.simulating:
                 self.controller.get_battery()
             else:
@@ -914,9 +960,9 @@ class JBLPcApp(App):
         btn_id = event.button.id
 
         if btn_id == "btn-connect":
-            self.controller.connect()
+            self._connect()
         elif btn_id == "btn-disconnect":
-            self.controller.disconnect()
+            self._disconnect()
         elif btn_id == "btn-scan":
             devices = self.controller.discover_devices()
             if devices:
@@ -925,13 +971,12 @@ class JBLPcApp(App):
                 if not self.controller.state.bt_address and devices:
                     self.controller.state.bt_address = devices[0]["address"]
                     try:
-                        from ..protocol import save_config, load_config
-                        cfg = load_config()
-                        cfg["bluetooth_address"] = devices[0]["address"]
-                        save_config(cfg)
+                        from ..protocol import edit_config
+                        with edit_config() as cfg:
+                            cfg["bluetooth_address"] = devices[0]["address"]
                     except Exception as err:
-                        pass_err = str(err)
-                    self.controller.connect()
+                        self.controller._add_log(f"⚠ Could not save the address: {err}")
+                    self._connect()
             else:
                 self.controller._add_log("🔍 No JBL devices found (is BT on?)")
             self._update_all()
@@ -946,10 +991,10 @@ class JBLPcApp(App):
     # ─── Key bindings ────────────────────────────────────────────────────
 
     def action_connect(self):
-        self.controller.connect()
+        self._connect()
 
     def action_disconnect(self):
-        self.controller.disconnect()
+        self._disconnect()
 
     def action_eq_gain_up(self):
         p = self.controller.state.profile
@@ -1061,6 +1106,10 @@ class JBLPcApp(App):
 
     def action_toggle_simulation(self):
         """Toggle between real hardware and offline simulator."""
+        if self._connecting:
+            self._toggle_after_connect = True
+            self.controller.cancel_connect()
+            return
         if not self.controller.simulating:
             self.controller.disconnect()
             self.controller._simulate = True
@@ -1073,7 +1122,7 @@ class JBLPcApp(App):
             self.controller.state.connected = False
             self.controller._add_log("🔌 Switched to Hardware Mode")
             if self.controller.state.bt_address:
-                self.controller.connect()
+                self._connect()
             self.notify("Hardware mode activated", title="Mode", severity="information")
         self._update_all()
 

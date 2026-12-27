@@ -147,10 +147,12 @@ NOISE_SETTERS = {
 OP_NOISE_SET = 0x0E06          # Set noise control mode (confirmed on a physical headset)
 OP_NOISE_GET = 0x0901          # Get/response noise control mode (confirmed on a physical headset)
 OP_NOISE_GET_PAYLOAD = bytes.fromhex("0500")  # Query payload for noise status
-OP_BATTERY_PERCENTAGE = 0x0403 # Battery percentage reading (UNVERIFIED; OS battery is preferred)
-OP_BATTERY_GET = 0x0402        # Battery status / PMU register (UNVERIFIED)
+# Never send 0x0402/0x0403 or 0x0A01. They were once taken for battery and EQ
+# commands, but 0x04xx is flash storage access and 0x0A01 writes a persistent
+# settings key, so a guessed payload can corrupt the headset's saved settings.
+OP_BATTERY_PERCENTAGE = 0x0403
+OP_BATTERY_GET = 0x0402
 OP_POWER_OFF = 0x0104          # Power off the device (UNVERIFIED)
-OP_EQ_SET = 0x0A01             # Set EQ (UNVERIFIED; payload format is a guess)
 EQ_UNAVAILABLE = "No safe EQ command is known for this headset."
 
 
@@ -814,7 +816,11 @@ def check_bluetooth_adapter_powered():
 
 
 def find_jbl_devices() -> list[dict]:
-    """Discover paired and connected JBL devices across platforms."""
+    """Discover paired and connected JBL devices across platforms.
+
+    On Linux, connected headsets of other brands follow, marked "other_brand":
+    they must never be sent a JBL command.
+    """
     if sys.platform == "win32":
         return find_windows_jbl_devices()
     elif sys.platform == "darwin":
@@ -827,9 +833,16 @@ def find_jbl_devices() -> list[dict]:
             {"address": d["address"], "name": d["name"] or d["alias"] or d["address"], "connected": d["connected"]}
             for d in state["devices"] if d["is_jbl"]
         ]
-        return sorted(found, key=lambda d: (not d["connected"], d["name"]))
+        found.sort(key=lambda d: (not d["connected"], d["name"]))
+        others = [
+            {"address": d["address"], "name": d["name"] or d["alias"] or d["address"], "connected": True, "other_brand": True}
+            for d in state["devices"]
+            if d["connected"] and not d["is_jbl"] and d.get("icon", "").startswith("audio-head")
+        ]
+        return found + sorted(others, key=lambda d: d["name"])
     check_bluetoothctl_available()
     devices = []
+    others = []
     seen = set()
     try:
         # 1. Query currently connected devices first
@@ -855,10 +868,14 @@ def find_jbl_devices() -> list[dict]:
                         # Check bluetoothctl info for Harman signature even if device was renamed by user
                         try:
                             info_res = subprocess.run(["bluetoothctl", "info", cm.group(1)], capture_output=True, timeout=2)
-                            is_jbl, true_name = is_harman_jbl_info(info_res.stdout.decode("utf-8", errors="replace"))
+                            info = info_res.stdout.decode("utf-8", errors="replace")
+                            is_jbl, true_name = is_harman_jbl_info(info)
                             if is_jbl:
                                 seen.add(c_addr)
                                 devices.append({"address": cm.group(1), "name": true_name or c_name, "connected": True})
+                            elif re.search(r"^\s*Icon: audio-head", info, re.MULTILINE):
+                                seen.add(c_addr)
+                                others.append({"address": cm.group(1), "name": c_name, "connected": True, "other_brand": True})
                         except Exception:
                             pass
         except Exception:
@@ -899,7 +916,7 @@ def find_jbl_devices() -> list[dict]:
 
     # Sort: currently connected devices first, then alphabetically
     devices.sort(key=lambda d: (0 if d.get("connected") else 1, d.get("name", "")))
-    return devices
+    return devices + others
 
 
 def get_active_jbl_device() -> Optional[dict]:
@@ -1161,7 +1178,7 @@ _RACE_SERVICE_NAME = re.compile(r"airoha|\brace\b", re.IGNORECASE)
 def race_channel_from_services(services: list[dict]) -> Optional[int]:
     """RFCOMM channel of the first SDP record that looks like Airoha RACE.
 
-    A record qualifies by the RACE service UUID or by a service name naming
+    A record qualifies by either Airoha service UUID or by a service name naming
     Airoha/RACE as a whole word ("race" as a substring also hits names like
     "Trace Logger").
     """

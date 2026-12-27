@@ -62,7 +62,7 @@ def test_driver_capabilities():
 
     d_airoha = get_driver_for_profile("AA:BB:CC:DD:EE:01", tune_profile)
     assert DriverCapability.NOISE_ANC in d_airoha.capabilities
-    assert DriverCapability.EQ in d_airoha.capabilities
+    assert DriverCapability.EQ not in d_airoha.capabilities
 
     d_portable = get_driver_for_profile("AA:BB:CC:DD:EE:02", flip_profile)
     assert DriverCapability.PARTYBOOST in d_portable.capabilities

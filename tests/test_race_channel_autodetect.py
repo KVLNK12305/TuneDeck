@@ -1,9 +1,6 @@
 """
 RACE channel auto-detection: a device whose Airoha RACE service is not on the
 default RFCOMM channel must be found, remembered, and reported clearly when absent.
-
-Reproduces a Windows report: Tune 255NC, connect to ch 21 failed with
-WinError 10064 while channels 2/4/5/6 were open.
 """
 
 import socket
@@ -72,7 +69,7 @@ class ChannelMapConnection(BluetoothConnection):
 
 
 def _controller_with(conn: ChannelMapConnection) -> HeadsetController:
-    ctrl = HeadsetController(bt_address=ADDR, model_id="tune_255nc")
+    ctrl = HeadsetController(bt_address=ADDR, model_id="tune_770nc")
     assert ctrl._auto_probe is True
     ctrl._connection = conn
     return ctrl
@@ -170,7 +167,7 @@ def test_stale_cached_channel_is_rescanned_and_replaced(os_ready, isolated_env):
 
 def test_injected_connection_never_auto_scans(os_ready, isolated_env):
     conn = ChannelMapConnection(ADDR, race_channels={13})
-    ctrl = HeadsetController(bt_address=ADDR, model_id="tune_255nc", connection=conn)
+    ctrl = HeadsetController(bt_address=ADDR, model_id="tune_770nc", connection=conn)
     with patch("jblpc.controller.find_race_rfcomm_channel") as scan:
         assert ctrl.connect() is False
         scan.assert_not_called()

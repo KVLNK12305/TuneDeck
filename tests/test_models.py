@@ -36,6 +36,7 @@ from jblpc.models import (
     DeviceCategory,
     DeviceProfile,
     EQType,
+    HARMAN_BLE_FAMILIES,
     ProtocolFamily,
     get_profile_by_display_name,
     get_profile_by_id,
@@ -153,8 +154,10 @@ class TestProfileInvariants:
 
     def test_protocol_family_matches_category(self, profile):
         if profile.category in HEADSET_CATEGORIES:
-            assert profile.protocol_family is ProtocolFamily.AIROHA_RACE
-            assert profile.is_hardware_supported
+            assert profile.protocol_family in (
+                ProtocolFamily.AIROHA_RACE, *HARMAN_BLE_FAMILIES, ProtocolFamily.GENERIC_BT
+            )
+            assert profile.is_hardware_supported == (profile.protocol_family is not ProtocolFamily.GENERIC_BT)
         else:
             assert profile.protocol_family in (ProtocolFamily.JBL_PORTABLE, ProtocolFamily.PARTYBOX)
             assert not profile.is_hardware_supported
@@ -322,6 +325,14 @@ class TestNameResolutionEdgeCases:
             ("JBL Tour One", "tour_one_m2"),
             ("JBL Endurance Peak 3", "endurance_peak_3"),
             ("JBL Endurance Peak II", "endurance_peak_3"),
+            # A numbered successor can speak another protocol than its prefix.
+            ("JBL Wave Beam 2", "wave_beam_2"),
+            ("JBL Vibe Buds 2", "wave_buds_2"),
+            ("JBL Tour One M3", "tour_one_m3"),
+            ("JBL Tune Beam 3", "tune_beam_3"),
+            ("JBL Wave Beam 3", "generic_jbl_tws"),
+            ("JBL Endurance Peak 4", "generic_jbl_tws"),
+            ("JBL Tour One M4", "generic_jbl_headphones"),
             # PartyBox sub-lines must not collapse into each other.
             ("JBL PartyBox Stage 320", "partybox_stage_320"),
             ("JBL PartyBox Club 120", "partybox_club_120"),
