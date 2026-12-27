@@ -293,7 +293,7 @@ class TuneDeckUi(QObject):
         if self.deck is None:
             # Standalone Studio: free the RFCOMM socket before a deck daemon reclaims it.
             if self.standalone_studio and not self.bridge.simulate:
-                self.bridge.disconnect_and_wait(timeout=2.0)
+                self.bridge.disconnect_and_wait()
             try:
                 from .sidebar_main import get_ipc_socket_path, send_ipc_command
 

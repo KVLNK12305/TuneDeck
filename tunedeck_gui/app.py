@@ -4,12 +4,14 @@ Application bootstrap and runner for TuneDeck GUI.
 
 import ctypes.util
 import os
+import signal
 import sys
 from typing import Optional
 
 # Suppress benign Qt Wayland textinput warnings on Linux
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.wayland.textinput=false;*.debug=false")
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -107,6 +109,20 @@ def create_application() -> QApplication:
     return app
 
 
+def quit_on_signals(app: QApplication) -> QTimer:
+    """Quit cleanly on SIGTERM (systemd) and Ctrl+C, so the headset is released.
+
+    Keep the returned timer: Python only runs signal handlers when Qt calls
+    back into it, which an idle app may not do for a long time.
+    """
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: app.quit())
+    timer = QTimer()
+    timer.timeout.connect(lambda: None)
+    timer.start(500)
+    return timer
+
+
 def run_gui(
     simulate: bool = False,
     model: Optional[str] = None,
@@ -142,6 +158,7 @@ def run_gui(
     ui.open_studio(initial_tab)
     bridge.start(auto_connect=True)
 
+    _signals = quit_on_signals(app)
     exit_code = app.exec()
     ui.close()
     bridge.shutdown()

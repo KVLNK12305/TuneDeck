@@ -684,7 +684,7 @@ def test_tcp_port_ipc_fallback(make_ui, tmp_path):
         srv.close()
 
 
-def test_daemon_main_runs_qml_host(monkeypatch):
+def test_daemon_main_runs_qml_host(monkeypatch, tmp_path):
     """`tunedeck-sidebar` builds the QML host, not the old widget window."""
     import tunedeck_gui.sidebar_main as sm
 
@@ -724,6 +724,8 @@ def test_daemon_main_runs_qml_host(monkeypatch):
     monkeypatch.setattr(sm, "send_ipc_command", lambda *a, **k: False)
     monkeypatch.setattr(sm, "check_linux_display_libs", lambda **k: None)
     monkeypatch.setattr(sm, "create_application", FakeApp)
+    monkeypatch.setattr(sm, "quit_on_signals", lambda app: None)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(sm, "GuiControllerBridge", FakeBridge)
     monkeypatch.setattr(sm, "_start_ipc_server", lambda ui, path: None)
     monkeypatch.setattr(qml_app, "TuneDeckUi", FakeUi)
@@ -761,6 +763,7 @@ def test_run_gui_builds_standalone_studio(monkeypatch):
             pass
 
     monkeypatch.setattr(app_mod, "create_application", FakeApp)
+    monkeypatch.setattr(app_mod, "quit_on_signals", lambda app: None)
     monkeypatch.setattr(app_mod, "GuiControllerBridge", FakeBridge)
     monkeypatch.setattr(qml_app, "TuneDeckUi", FakeUi)
     assert app_mod.run_gui(simulate=True, initial_tab="health") == 0

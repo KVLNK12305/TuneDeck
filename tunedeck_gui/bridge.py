@@ -16,11 +16,10 @@ from jblpc.controller import HeadsetController, HeadsetState
 from jblpc.protocol import (
     EQPreset,
     NoiseMode,
+    edit_config,
     get_active_jbl_device,
-    load_config,
-    save_config,
 )
-from jblpc.models import DeviceProfile
+from jblpc.models import DeviceProfile, ProtocolFamily
 from jblpc.health import BatteryHealthTracker
 from jblpc.exceptions import UnsupportedCommandError
 
@@ -74,6 +73,7 @@ class GuiControllerBridge(QObject):
         self._shutting_down = False
         self._poll_in_flight = False
         self._hotplug_in_flight = False
+        self._session_open = False  # worker thread only: connected, and not closed on purpose
 
     def _spawn(self, target):
         """Queue target on the serialized controller worker so RFCOMM I/O never races."""
@@ -86,14 +86,46 @@ class GuiControllerBridge(QObject):
         with self._lock:
             if self._shutting_down:
                 return
-        target()
+        try:
+            target()
+        except Exception as e:  # the executor would swallow it
+            self.signals.error_occurred.emit(str(e) or type(e).__name__)
 
-    def shutdown(self, timeout: float = 3.0):
-        """Stop polling and drain the controller worker cleanly before Qt teardown."""
+    def shutdown(self):
+        """Stop polling, release the headset and drain the worker before Qt teardown."""
         self._poll_timer.stop()
         with self._lock:
+            if self._shutting_down:
+                return
             self._shutting_down = True
+            self._cancel_connect()
+        self._executor.submit(self._release)
         self._executor.shutdown(wait=True)
+
+    def _release(self):
+        self._session_open = False
+        if self._controller is not None:
+            self._controller.disconnect()
+
+    def _cancel_connect(self):
+        """Cut short a connect the worker is busy with, so what is queued next runs soon."""
+        with self._lock:
+            if self._controller is not None:
+                self._controller.cancel_connect()
+
+    def _replace_controller(self, **settings):
+        """Release the current headset and switch to a controller built with `settings`.
+
+        Worker thread only. The lock is held just for the swap: the UI thread
+        needs it to read the state, and connecting can take many seconds.
+        """
+        self._stop_polling()
+        self._release()
+        for name, value in settings.items():
+            setattr(self, name, value)
+        controller = self._new_controller()
+        with self._lock:
+            self._controller = controller
 
     @property
     def controller(self) -> HeadsetController:
@@ -114,14 +146,20 @@ class GuiControllerBridge(QObject):
             bt_address=self.address or None,
             simulate=False,
             model=self.hw_model,
+            run_eq=True,
         )
 
     def _connect_and_report(self, ok_message: str = "Connected"):
         """Connect the current controller and report the real outcome to the UI."""
-        controller = self.controller
-        success = controller.connect()
+        with self._lock:
+            controller = self.controller
+            if self._shutting_down:
+                return False
+            controller.connect_cancelled.clear()
+        success = self._session_open = controller.connect()
         if success:
-            if not self.simulate and controller.state.bt_address:
+            other_brand = controller.state.profile.protocol_family is ProtocolFamily.OS_ONLY
+            if not self.simulate and controller.state.bt_address and not other_brand:
                 self._remember_address(controller.state.bt_address)
             self.signals.connection_changed.emit(True, ok_message)
             self._update_health()
@@ -135,10 +173,8 @@ class GuiControllerBridge(QObject):
     def _remember_address(address: str):
         """Persist a working hardware address so the next launch connects straight away."""
         try:
-            cfg = load_config()
-            if cfg.get("bluetooth_address") != address:
+            with edit_config() as cfg:
                 cfg["bluetooth_address"] = address
-                save_config(cfg)
         except Exception:
             pass
 
@@ -180,10 +216,8 @@ class GuiControllerBridge(QObject):
                 dev = get_active_jbl_device()
                 if dev and dev.get("connected") and dev.get("address"):
                     addr = dev["address"]
-                    with self._lock:
-                        if self.address != addr or not self.controller.state.bt_address:
-                            self.address = addr
-                            self._controller = self._new_controller()
+                    if self.address != addr or not self.controller.state.bt_address:
+                        self._replace_controller(address=addr)
                     self._connect_and_report()
             except Exception:
                 pass
@@ -196,9 +230,11 @@ class GuiControllerBridge(QObject):
     def disconnect_device(self):
         """Disconnect and stop polling."""
         self._stop_polling()
+        self._cancel_connect()
 
         def _worker():
             try:
+                self._session_open = False
                 self.controller.disconnect()
                 self.signals.connection_changed.emit(False, "Disconnected")
                 self.signals.state_updated.emit(self.controller.state)
@@ -207,13 +243,18 @@ class GuiControllerBridge(QObject):
 
         self._spawn(_worker)
 
-    def disconnect_and_wait(self, timeout: float = 2.0) -> None:
-        """Disconnect on the serialized worker and wait until RFCOMM is closed."""
+    def disconnect_and_wait(self, timeout: float = 8.0) -> None:
+        """Disconnect on the serialized worker and wait until the headset is released.
+
+        Closing a Bluetooth LE link alone may take 5 seconds.
+        """
         self._stop_polling()
+        self._cancel_connect()
         done = threading.Event()
 
         def _worker():
             try:
+                self._session_open = False
                 if self.controller.connected:
                     self.controller.disconnect()
                     self.signals.connection_changed.emit(False, "Disconnected")
@@ -234,10 +275,12 @@ class GuiControllerBridge(QObject):
     def request_handoff(self, tab: str = "sound"):
         """Release the RFCOMM socket cleanly before notifying the UI to spawn the studio app."""
         self._stop_polling()
+        self._cancel_connect()
 
         def _worker():
             try:
                 if self.controller.connected and not self.simulate:
+                    self._session_open = False
                     self.controller.disconnect()
                     self.signals.connection_changed.emit(False, "Disconnected")
                     self.signals.state_updated.emit(self.controller.state)
@@ -250,33 +293,24 @@ class GuiControllerBridge(QObject):
     def switch_model(self, model_name: str):
         """Switch device model profile."""
         def _worker():
-            with self._lock:
-                self._stop_polling()
-                if self._controller:
-                    self._controller.disconnect()
-                self.sim_model = model_name
-                if not self.simulate:
-                    self.hw_model = model_name
-                self._controller = self._new_controller()
-                self._connect_and_report(f"Loaded {model_name}")
+            hw_model = self.hw_model if self.simulate else model_name
+            self._replace_controller(sim_model=model_name, hw_model=hw_model)
+            self._connect_and_report(f"Loaded {model_name}")
 
+        self._cancel_connect()
         self._spawn(_worker)
 
     def set_simulation_mode(self, enabled: bool):
         """Toggle between hardware connection and simulator."""
-        if self.simulate == enabled:
-            return
-
         def _worker():
-            with self._lock:
-                self._stop_polling()
-                if self._controller:
-                    self._controller.disconnect()
-                self.simulate = enabled
-                self._controller = self._new_controller()
-                mode_str = "Simulator Mode" if enabled else "Hardware Mode"
-                self._connect_and_report(f"Switched to {mode_str}")
+            if self.simulate == enabled:
+                return
+            self._replace_controller(simulate=enabled)
+            mode_str = "Simulator Mode" if enabled else "Hardware Mode"
+            self._connect_and_report(f"Switched to {mode_str}")
 
+        if self.simulate != enabled:
+            self._cancel_connect()
         self._spawn(_worker)
 
     def set_noise_mode(self, mode: NoiseMode):
@@ -352,13 +386,12 @@ class GuiControllerBridge(QObject):
         """Persist active EQ preset and band levels to config file."""
         def _worker():
             try:
-                cfg = load_config()
                 if bands is not None:
                     self.controller.state.eq_bands = [max(-12, min(12, int(b))) for b in bands]
                     self.controller.state.eq_preset = EQPreset.CUSTOM
-                cfg["eq_preset"] = self.controller.state.eq_preset_name
-                cfg["eq_bands"] = list(self.controller.state.eq_bands)
-                save_config(cfg)
+                with edit_config() as cfg:
+                    cfg["eq_preset"] = self.controller.state.eq_preset_name
+                    cfg["eq_bands"] = list(self.controller.state.eq_bands)
                 self.signals.state_updated.emit(self.controller.state)
             except Exception as e:
                 self.signals.error_occurred.emit(f"Failed to save EQ config: {e}")
@@ -369,7 +402,10 @@ class GuiControllerBridge(QObject):
         """Execute remote power off command."""
         def _worker():
             try:
-                self.controller.power_off()
+                if not self.controller.power_off():
+                    self.signals.error_occurred.emit(self.controller.last_error or "Power off failed.")
+                    return
+                self._session_open = False
                 self._stop_polling()
                 self.signals.power_off_completed.emit()
                 self.signals.connection_changed.emit(False, "Device Powered Off")
@@ -392,16 +428,21 @@ class GuiControllerBridge(QObject):
         with self._lock:
             if self._shutting_down or self._poll_in_flight:
                 return
-            if not self.controller.state.connected:
-                return
             self._poll_in_flight = True
 
         def _worker():
             try:
-                if self.controller.state.connected:
-                    self.controller.poll_battery()
+                if not self._session_open:
+                    return
+                self.controller.poll_battery()
+                if not self.controller.connected:  # the headset went away by itself
+                    self._stop_polling()
+                    self._release()
+                    self.signals.connection_changed.emit(False, "Connection to the headset was lost.")
                     self.signals.state_updated.emit(self.controller.state)
-                    self._update_health()
+                    return
+                self.signals.state_updated.emit(self.controller.state)
+                self._update_health()
             except Exception:
                 pass
             finally:

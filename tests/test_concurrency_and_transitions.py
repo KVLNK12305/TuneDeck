@@ -4,6 +4,7 @@ Windows backslash safe_require, and hotkey/daemon argument parsing.
 """
 
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -13,12 +14,16 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from jblpc.controller import HeadsetController
 from jblpc.lua_engine import LuaEngine, find_lua_binary
 from jblpc.protocol import (
     FRAME_TYPE_RESPONSE,
     MAGIC_BYTE,
     OP_NOISE_GET,
     NoiseMode,
+    edit_config,
+    load_config,
+    save_config,
 )
 from tests.conftest import FakeBluetoothConnection, FakeRFCOMMSocket
 from tunedeck_gui.app import create_application
@@ -178,3 +183,156 @@ def test_hotkey_parsing_and_daemon_args():
     sb_args = parse_sidebar_args(["--daemon", "--replace"])
     assert sb_args.daemon is True and sb_args.replace is True
     assert parse_sidebar_args(["--quit"]).quit is True
+
+
+# ── Slow connects, refused commands and lost links ──────────────────────────
+
+
+class SlowController:
+    """A hardware controller whose connect() blocks until cancelled or released."""
+
+    def __init__(self, link_up=True, blocks=False):
+        self.state = HeadsetController(simulate=True, model_id="tune_255nc").state
+        self.connect_cancelled = threading.Event()
+        self.started, self.release = threading.Event(), threading.Event()
+        self.link_up, self.blocks, self.disconnects, self.last_error = link_up, blocks, 0, None
+
+    @property
+    def connected(self):
+        self.state.connected = self.state.connected and self.link_up
+        return self.state.connected
+
+    def connect(self):
+        self.started.set()
+        while self.blocks and not self.release.is_set():
+            if self.connect_cancelled.wait(0.01):
+                self.last_error = "cancelled"
+                return False
+        self.state.connected = True
+        return True
+
+    def cancel_connect(self):
+        self.connect_cancelled.set()
+
+    def disconnect(self):
+        self.disconnects += 1
+        self.state.connected = False
+
+    def poll_battery(self):
+        return 50
+
+    def power_off(self):
+        self.last_error = "refused"
+        return False
+
+
+@pytest.fixture
+def hw_bridge(qapp, isolated_env, monkeypatch):
+    bridge = GuiControllerBridge(simulate=False)
+    bridge.made, bridge.seen = [SlowController()], []
+    bridge._controller = bridge.made[0]
+
+    def _new():
+        bridge.made.append(SlowController(blocks=True))
+        return bridge.made[-1]
+
+    monkeypatch.setattr(bridge, "_new_controller", _new)
+    bridge.signals.connection_changed.connect(lambda ok, msg: bridge.seen.append((ok, msg)))
+    bridge.signals.error_occurred.connect(lambda msg: bridge.seen.append(("error", msg)))
+    yield bridge
+    bridge.shutdown()
+
+
+def drain(qapp, bridge):
+    """Wait until the worker has run everything queued so far, then deliver its signals."""
+    bridge._executor.submit(lambda: None).result(timeout=5)
+    qapp.processEvents()
+
+
+def test_ui_thread_stays_free_while_switching_models(qapp, hw_bridge):
+    hw_bridge.switch_model("JBL Tune 780NC")
+    deadline = time.monotonic() + 3
+    while len(hw_bridge.made) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    new = hw_bridge.made[1]
+    assert new.started.wait(3)
+    t0 = time.monotonic()
+    assert hw_bridge.controller is new  # takes the lock the UI thread needs
+    assert time.monotonic() - t0 < 0.5
+    assert hw_bridge.made[0].disconnects == 1
+    t0 = time.monotonic()
+    hw_bridge.shutdown()  # must cut the connect short, and release the headset
+    assert time.monotonic() - t0 < 2
+    assert new.disconnects == 1
+
+
+def test_refused_power_off_is_an_error_not_a_success(qapp, hw_bridge):
+    hw_bridge.connect_device()
+    hw_bridge.power_off()
+    drain(qapp, hw_bridge)
+    assert hw_bridge.seen == [(True, "Connected"), ("error", "refused")]
+
+
+def test_lost_link_is_reported_once(qapp, hw_bridge):
+    hw_bridge.connect_device()
+    drain(qapp, hw_bridge)
+    ctrl = hw_bridge.made[0]
+    ctrl.link_up = False
+    assert ctrl.connected is False  # the hotplug timer may notice first
+    for _ in range(2):
+        hw_bridge._on_poll_tick()
+        drain(qapp, hw_bridge)
+    assert hw_bridge.seen[1:] == [(False, "Connection to the headset was lost.")]
+    assert ctrl.disconnects == 1
+
+
+def test_worker_exceptions_reach_the_ui(qapp, hw_bridge, monkeypatch):
+    monkeypatch.setattr(hw_bridge, "_new_controller", lambda: 1 / 0)
+    hw_bridge.switch_model("JBL Tune 780NC")
+    drain(qapp, hw_bridge)
+    assert hw_bridge.seen == [("error", "division by zero")]
+
+
+def test_parallel_config_edits_are_all_kept(isolated_env):
+    save_config({"n": 0})
+
+    def _add():
+        for _ in range(25):
+            with edit_config() as cfg:
+                cfg["n"] += 1
+
+    threads = [threading.Thread(target=_add) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert load_config()["n"] == 100
+
+
+def test_only_one_deck_process_and_lock_file_survives(isolated_env):
+    from tunedeck_gui.sidebar_main import _claim_deck
+
+    first = _claim_deck()
+    assert _claim_deck(wait=0) is None
+    threading.Timer(0.2, first.release).start()  # the old deck finishes shutting down
+    second = _claim_deck(wait=3)
+    assert second is not None and second.lock_path.exists()
+    second.release()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_quits_through_the_normal_path(tmp_path):
+    code = (
+        "from tunedeck_gui.app import create_application, quit_on_signals\n"
+        "app = create_application(); t = quit_on_signals(app)\n"
+        "print('up', flush=True); app.exec(); print('clean', flush=True)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline() == "up\n"
+        time.sleep(0.2)
+        proc.terminate()
+        out, _ = proc.communicate(timeout=10)
+    finally:
+        proc.kill()
+    assert out == "clean\n" and proc.returncode == 0

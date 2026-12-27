@@ -21,12 +21,16 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .app import check_linux_display_libs, create_application
+from jblpc.exceptions import InstanceLockError
+from jblpc.lock import SingleInstanceLock
+
+from .app import check_linux_display_libs, create_application, quit_on_signals
 from .bridge import GuiControllerBridge
 
 if TYPE_CHECKING:
@@ -154,6 +158,24 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _claim_deck(wait: float = 10.0) -> Optional[SingleInstanceLock]:
+    """Become the only deck process, waiting for one that is still shutting down.
+
+    Without this, two decks starting together would fight over the headset, and
+    an old deck would delete the new one's socket on its way out.
+    """
+    lock = SingleInstanceLock(name="sidebar.lock")
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            lock.acquire()
+            return lock
+        except InstanceLockError:
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.1)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     if args.setup:
@@ -185,7 +207,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     # Prevent duplicate tray daemons when launching `tunedeck-sidebar` or `--daemon` twice
     if args.replace:
         if send_ipc_command("quit", sock_path):
-            import time
             time.sleep(0.35)
     elif args.daemon:
         # Already running: just make sure it is connected. Exit 0 so a
@@ -204,6 +225,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    lock = _claim_deck()
+    if lock is None:
+        if send_ipc_command("reconnect" if args.daemon else "show", sock_path):
+            return 0
+        print("Another TuneDeck deck is starting or shutting down; try again in a moment.", file=sys.stderr)
+        return 1
 
     app = create_application()
     app.setDesktopFileName("io.github.tunedeck.tunedeck-sidebar")
@@ -225,6 +253,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         ui.show_deck()
 
     bridge.start(auto_connect=True)
+    _signals = quit_on_signals(app)
     exit_code = app.exec()
 
     if hasattr(ui, "_ipc_stop"):
@@ -242,6 +271,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     ui.close()
     bridge.shutdown()
+    lock.release()
     return exit_code
 
 
