@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240">
+  <!-- #BODY is replaced with the headset colour; shading is translucent on top. Left bud: the right one is mirrored. -->
+  <defs>
+    <linearGradient id="v" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></linearGradient>
+    <radialGradient id="r" cx=".42" cy=".28" r=".78"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></radialGradient>
+    <radialGradient id="e" cx=".5" cy=".46" r=".56"><stop offset=".62" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></radialGradient>
+  </defs>
+  <path id="b" d="M150 14 C240 14 290 62 290 122 C290 184 236 228 150 228 C64 228 10 184 10 122 C10 62 60 14 150 14Z" fill="#BODY"/>
+  <path d="M150 14 C240 14 290 62 290 122 C290 184 236 228 150 228 C64 228 10 184 10 122 C10 62 60 14 150 14Z" fill="url(#v)"/>
+  <path d="M150 14 C240 14 290 62 290 122 C290 184 236 228 150 228 C64 228 10 184 10 122 C10 62 60 14 150 14Z" fill="url(#e)"/>
+  <path d="M62 52 C96 30 204 30 238 52" stroke="#fff" stroke-opacity=".32" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <path d="M16 94 Q150 102 284 94" stroke="#000" stroke-opacity=".5" stroke-width="3" fill="none"/>
+  <path d="M16 97 Q150 105 284 97" stroke="#fff" stroke-opacity=".2" stroke-width="2" fill="none"/>
+  <circle cx="150" cy="182" r="4.5" fill="#5ff08a"/>
+</svg>

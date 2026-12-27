@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">
+  <!-- #BODY is replaced with the headset colour; shading is translucent on top. Left bud: the right one is mirrored. -->
+  <defs>
+    <linearGradient id="v" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></linearGradient>
+    <radialGradient id="r" cx=".42" cy=".28" r=".78"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></radialGradient>
+  </defs>
+  <g transform="rotate(22 152 142)">
+    <ellipse cx="152" cy="142" rx="36" ry="40" fill="#BODY"/><ellipse cx="152" cy="142" rx="36" ry="40" fill="#000" opacity=".25"/>
+    <ellipse cx="152" cy="142" rx="36" ry="40" fill="url(#r)"/><ellipse cx="180" cy="142" rx="6" ry="16" fill="#000" opacity=".55"/>
+  </g>
+  <path d="M88 42 C136 42 156 78 150 122 C144 172 116 196 78 192 C36 188 14 152 20 110 C26 68 52 42 88 42Z" fill="#BODY"/>
+  <path d="M88 42 C136 42 156 78 150 122 C144 172 116 196 78 192 C36 188 14 152 20 110 C26 68 52 42 88 42Z" fill="url(#r)"/>
+  <circle cx="82" cy="114" r="38" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="4"/>
+</svg>

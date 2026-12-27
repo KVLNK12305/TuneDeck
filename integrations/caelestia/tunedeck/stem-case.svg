@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240">
+  <!-- #BODY is replaced with the headset colour; shading is translucent on top. Left bud: the right one is mirrored. -->
+  <defs>
+    <linearGradient id="v" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></linearGradient>
+    <radialGradient id="r" cx=".42" cy=".28" r=".78"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></radialGradient>
+  </defs>
+  <rect x="20" y="24" width="260" height="196" rx="78" fill="#BODY"/><rect x="20" y="24" width="260" height="196" rx="78" fill="url(#v)"/>
+  <path d="M21 94 H279" stroke="#000" stroke-opacity=".35" stroke-width="3" fill="none"/>
+  <circle cx="150" cy="126" r="4.5" fill="#5ff08a"/>
+</svg>

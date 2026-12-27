@@ -69,7 +69,7 @@ TuneDeck is engineered so **no Lua script can damage your headset internally or 
 
 - **Sandboxed Lua VM**: `os.execute`, `io.popen`, `package.loadlib`, and `debug` are stripped from the Lua environment.
 - **No Raw RFCOMM / Opcodes**: Lua scripts cannot send raw hex frames or unverified opcodes (e.g. remote power-off `0x0104`).
-- **Experimental EQ Guard**: Hardware EQ writes remain strictly gated behind `TUNEDECK_EXPERIMENTAL=1`. Without it, EQ presets/sliders act safely in preview/software mode with automatic digital headroom trim (`-max(0, max_gain)` dB) to prevent `0 dBFS` clipping.
+- **No Hardware EQ Writes**: TuneDeck never writes EQ to the headset. PipeWire applies the curve on the computer, lowered by the peak of the whole curve so boosts cannot clip.
 - **Command Rate-Limiting**: Hardware noise-mode changes from Lua are debounced (`250ms` minimum cooldown) to protect the headset's Bluetooth controller.
 - **Infinite-Loop Timeout**: Any Lua hook taking longer than `1.5s` is terminated automatically without freezing your desktop.
 
@@ -116,7 +116,7 @@ return {
     hooks = {
         on_connect = function(event, api)
             local dev = event.device or {}
-            api.notify("JBL Connected", (dev.name or "Headset") .. " • " .. (dev.battery or "?") .. "%")
+            api.notify("Headset Connected", (dev.name or "Headset") .. " • " .. (dev.battery or "?") .. "%")
         end,
         on_battery = function(event, api)
             if (event.battery or 100) <= 15 then
@@ -129,7 +129,32 @@ return {
 
 ---
 
-## 5. Useful Commands
+## 5. Headset Status on the Caelestia Dashboard (optional)
+
+```bash
+bash ./scripts/setup-caelestia-card.sh            # add or update the card
+bash ./scripts/setup-caelestia-card.sh --remove   # take it out again
+caelestia shell -r -d                             # restart the shell to apply
+```
+
+While a Bluetooth headset of any brand is connected, the bottom of the dashboard's Media tab shows its name, a picture and charge ring per part (left, right and case when the headset reports them) whether each bud is worn, and buttons for the noise mode; click the name to toggle the Quick Deck. Earbuds are drawn in a shape picked from the name. Change the shape or colour, or use your own pictures, under `headsets` in `init.lua`, then run `tunedeck-sidebar --reload-lua`:
+
+```lua
+headsets = {
+    { match = "Nord Buds 3", style = "nord", color = "#eeece6" },  -- styles: nord, stem, bean
+    { match = "Tune Buds", left = "~/Pictures/left.png", right = "~/Pictures/right.png", case = "~/Pictures/case.png" },
+}
+```
+
+Everything beyond a single battery level needs a running TuneDeck. Noise control works on supported JBL headsets and the OnePlus Nord Buds 3.
+
+The script edits `modules/dashboard/Media.qml` in your own shell copy (`~/.config/quickshell/caelestia`) and keeps the original as `Media.qml.before-tunedeck`. Run it again if a Caelestia update replaces that file.
+
+Other widgets can read the same data from `$XDG_RUNTIME_DIR/tunedeck-status.json`, which exists only while TuneDeck is connected to a real headset.
+
+---
+
+## 6. Useful Commands
 
 | Command | Purpose |
 |---|---|

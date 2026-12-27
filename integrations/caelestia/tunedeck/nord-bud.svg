@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">
+  <!-- #BODY is replaced with the headset colour; shading is translucent on top. Left bud: the right one is mirrored. -->
+  <defs>
+    <linearGradient id="v" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></linearGradient>
+    <radialGradient id="r" cx=".42" cy=".28" r=".78"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></radialGradient>
+    <linearGradient id="s" gradientUnits="userSpaceOnUse" x1="74" y1="162" x2="120" y2="149"><stop offset="0" stop-color="#000" stop-opacity=".30"/><stop offset=".38" stop-color="#fff" stop-opacity=".34"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></linearGradient>
+  </defs>
+  <g transform="rotate(12 158 92)">
+    <rect x="118" y="58" width="26" height="68" rx="12" fill="#BODY"/>
+    <rect x="118" y="58" width="26" height="68" rx="12" fill="#000" opacity=".45"/>
+    <path d="M140 50 C172 46 194 66 194 92 C194 118 172 138 140 134 C132 120 132 64 140 50Z" fill="#BODY"/>
+    <path d="M140 50 C172 46 194 66 194 92 C194 118 172 138 140 134 C132 120 132 64 140 50Z" fill="url(#r)"/>
+    <ellipse cx="184" cy="92" rx="7" ry="17" fill="#000" opacity=".62"/>
+  </g>
+  <path d="M80 100 L108 204" stroke="#BODY" stroke-width="48" stroke-linecap="round"/>
+  <path d="M80 100 L108 204" stroke="url(#s)" stroke-width="48" stroke-linecap="round"/>
+  <circle cx="100" cy="210" r="5.5" fill="#d9dbe0"/><circle cx="118" cy="205" r="4.5" fill="#c4c7ce"/>
+  <ellipse cx="78" cy="78" rx="62" ry="55" transform="rotate(14 78 78)" fill="#BODY"/>
+  <ellipse cx="78" cy="78" rx="62" ry="55" transform="rotate(14 78 78)" fill="url(#r)"/>
+  <path d="M36 58 C46 38 70 30 94 36" stroke="#fff" stroke-opacity=".5" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <rect x="34" y="84" width="7" height="20" rx="3.5" fill="#000" opacity=".5" transform="rotate(-14 37 94)"/>
+</svg>
