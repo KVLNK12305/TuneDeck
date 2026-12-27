@@ -4,7 +4,9 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ---
 
-## [Unreleased]
+## [0.5.0] Any-Brand Headsets, PipeWire Equalizer & JBL Bluetooth LE Control - 2026-12-27
+
+Includes 0.4.1, which was tagged without notes. Noise control over Bluetooth LE is experimental: reports from Tune 255NC and other post-2021 models are welcome.
 
 ### Added
 - The equalizer now works on Linux (PipeWire, WirePlumber 0.5+). It runs on the computer, in front of the connected headset only, and leaves the default output and volume alone.
