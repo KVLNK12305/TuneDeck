@@ -74,6 +74,13 @@ def test_battery_charging_flag_and_unknown_level():
     assert status_of(build_message(3, 3, bytes([0x80 | 50, 0xFF, 0x7F]))).battery_level == 50
 
 
+def test_over_ear_models_report_a_single_level():
+    message = build_message(3, 3, bytes([60]))
+    assert is_fast_pair_greeting(message)
+    s = status_of(message)
+    assert (s.battery_level, s.battery_left, s.battery_case) == (60, -1, -1)
+
+
 @pytest.mark.parametrize("flag,mode", [(0x80, NoiseMode.AMBIENT_AWARE), (0x20, NoiseMode.OFF), (0x08, NoiseMode.ANC)])
 def test_noise_state_notification(flag, mode):
     assert status_of(build_message(8, 0x13, bytes([2, 0xA8, 0xA8, flag]))).noise_mode is mode

@@ -76,7 +76,9 @@ def is_fast_pair_greeting(data: bytes) -> bool:
     """True if `data` opens like a message stream (model ID or battery announcement)."""
     messages, _ = parse_messages(data)
     return any(
-        group == _GROUP_DEVICE_INFO and code in (_INFO_MODEL_ID, _INFO_BATTERY) and len(body) == 3
+        group == _GROUP_DEVICE_INFO and (
+            (code == _INFO_MODEL_ID and len(body) == 3) or (code == _INFO_BATTERY and len(body) in (1, 3))
+        )
         for group, code, body in messages
     )
 
@@ -97,20 +99,32 @@ class FastPairStatus:
     battery_left: int = -1
     battery_right: int = -1
     battery_case: int = -1
+    battery_single: int = -1  # over-ear models report one level instead of three
+    charging: tuple[str, ...] = ()  # of "left", "right", "case", "single"
+    wear_left: str = ""  # "ear", "out" or "case"; only OppoLink reads it
+    wear_right: str = ""
     firmware: str = ""
     noise_mode: Optional[NoiseMode] = None
 
     @property
     def battery_level(self) -> int:
-        """Lowest known bud level."""
-        known = [b for b in (self.battery_left, self.battery_right) if b >= 0]
+        """The headset's level, or the lowest known bud level."""
+        known = [b for b in (self.battery_single, self.battery_left, self.battery_right) if b >= 0]
         return min(known) if known else -1
+
+    def _set_trio(self, left: int, right: int, case: int) -> None:
+        self.battery_left, self.battery_right, self.battery_case = _battery(left), _battery(right), _battery(case)
+        self.charging = _charging(left=left, right=right, case=case)
 
     def apply(self, message: Message) -> bool:
         """Update from one message; returns True if a known field was read."""
         group, code, data = message
         if group == _GROUP_DEVICE_INFO and code == _INFO_BATTERY and len(data) == 3:
-            self.battery_left, self.battery_right, self.battery_case = (_battery(b) for b in data)
+            self._set_trio(*data)
+            return True
+        if group == _GROUP_DEVICE_INFO and code == _INFO_BATTERY and len(data) == 1:
+            self.battery_single = _battery(data[0])
+            self.charging = _charging(single=data[0])
             return True
         if group == _GROUP_DEVICE_INFO and code == _INFO_FIRMWARE and data:
             self.firmware = data.decode("utf-8", errors="replace").strip("\x00 ")
@@ -126,13 +140,22 @@ def _battery(value: int) -> int:
     return level if level <= 100 else -1
 
 
+def _charging(**raw: int) -> tuple[str, ...]:
+    return tuple(part for part, value in raw.items() if value & 0x80 and _battery(value) >= 0)
+
+
 class FastPairLink:
     """An open message stream."""
+
+    HELLO = build_message(_GROUP_HEARABLE, _ANC_GET)
+    STATUS = FastPairStatus
+    parse = staticmethod(parse_messages)
+    noise_modes: tuple[NoiseMode, ...] = ()  # modes set_noise_mode() can select
 
     def __init__(self, address: str, channel: int):
         self.address = address
         self.channel = channel
-        self.status = FastPairStatus()
+        self.status = self.STATUS()
         self.last_error: Optional[str] = None
         self._sock: Optional[socket.socket] = None
         self._buffer = b""
@@ -152,7 +175,7 @@ class FastPairLink:
                 sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
                 sock.settimeout(timeout)
                 sock.connect((self.address, self.channel))
-                sock.sendall(build_message(_GROUP_HEARABLE, _ANC_GET))
+                sock.sendall(self.HELLO)
             except OSError as e:
                 self.last_error = str(e)
                 if sock is not None:
@@ -197,7 +220,7 @@ class FastPairLink:
                     self.last_error = "The device closed the connection."
                     self.disconnect()
                     break
-                messages, self._buffer = parse_messages(self._buffer + chunk)
+                messages, self._buffer = self.parse(self._buffer + chunk)
                 for message in messages:
                     updated = self.status.apply(message) or updated
             return updated
