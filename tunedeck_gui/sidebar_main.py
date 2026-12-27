@@ -87,6 +87,9 @@ def _start_ipc_server(ui: "TuneDeckUi", sock_path: Path) -> Optional[socket.sock
             tab = c.split(":", 1)[1].strip() if ":" in c else "sound"
             ui.open_studio(tab if tab in ("sound", "eq", "health") else "sound")
             return
+        if c.startswith("noise:"):
+            ui.backend.setNoiseMode(c.split(":", 1)[1])
+            return
         handlers = {
             "toggle": ui.toggle_deck,
             "show": ui.show_deck,
@@ -149,6 +152,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--toggle", action="store_true", default=False, help="Toggle running deck visibility")
     parser.add_argument("--show", action="store_true", default=False, help="Show running deck")
     parser.add_argument("--hide", action="store_true", default=False, help="Hide running deck")
+    parser.add_argument("--noise", choices=["anc", "ambient", "talkthru", "off"], help="Set the noise mode through the running deck")
     parser.add_argument("--reload-lua", action="store_true", default=False, help="Reload init.lua in running deck")
     parser.add_argument("--quit", action="store_true", default=False, help="Gracefully stop a running deck daemon")
     parser.add_argument("--replace", action="store_true", default=False, help="Replace any existing deck daemon")
@@ -192,6 +196,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         (args.show, "show"),
         (args.hide, "hide"),
         (args.reload_lua, "reload"),
+        (args.noise, f"noise:{args.noise}"),
         (args.quit, "quit"),
     ):
         if flag:

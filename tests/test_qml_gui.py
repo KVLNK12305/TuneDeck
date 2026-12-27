@@ -9,8 +9,10 @@ values resetting on reload, hidden controls looking visible, header controls
 overlapping when the Studio window is narrow, and tile labels truncating.
 """
 
+import json
 import os
 import time
+from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -662,6 +664,8 @@ def test_ipc_commands_drive_the_host(make_ui, tmp_path):
         assert sm.send_ipc_command("reconnect", sock)
         settle(150)
         assert len(reloads) == before, "reconnect must never reload Lua / rebuild the deck"
+        assert sm.send_ipc_command("noise:off", sock)
+        assert wait_for(lambda: ui.backend.noiseMode == "off")
         assert sm.send_ipc_command("reload", sock)
         assert wait_for(lambda: len(reloads) > before)
     finally:
@@ -915,3 +919,44 @@ def test_customize_mode_tile_text_fits(make_ui):
         if lbl.metaObject().className().startswith("QQuickLabel") and lbl.isVisible() and lbl.property("truncated")
     ]
     assert truncated == []
+
+
+def test_status_file_follows_a_real_headset_only(make_ui, monkeypatch):
+    ui = make_ui()
+    b, state = ui.backend, ui.bridge.current_state
+    path = Path(os.environ["XDG_RUNTIME_DIR"]) / "tunedeck-status.json"
+    b._on_state(state)
+    assert not path.exists()  # simulated values must not reach the desktop
+
+    monkeypatch.setattr(ui.bridge, "simulate", False)
+    state.battery_level, state.noise_mode, state.protocol_verified = 80, NoiseMode.ANC, True
+    b._on_state(state)
+    seen = json.loads(path.read_text())
+    assert (seen["battery"], seen["noise_mode"], seen["noise_label"]) == (80, "anc", "ANC")
+    assert {"key": "off", "label": "Off"} in seen["noise_modes"]
+
+    state.protocol_verified = False  # read-only link: the mode is unknown
+    b._on_state(state)
+    seen = json.loads(path.read_text())
+    assert seen["noise_mode"] is None and seen["noise_modes"] == []
+
+    state.battery_case, state.charging = 40, ("case",)
+    state.noise_mode_reported, state.battery_left, state.battery_right = True, 90, 70  # unless it is reported
+    b._on_state(state)
+    seen = json.loads(path.read_text())
+    assert (seen["noise_mode"], seen["battery_left"], seen["battery_right"]) == ("anc", 90, 70)
+    assert (seen["battery_case"], seen["charging"]) == (40, ["case"])
+
+    state.connected = False
+    b._on_state(state)
+    assert not path.exists()
+
+
+def test_status_file_is_removed_on_quit(make_ui, monkeypatch):
+    ui = make_ui()
+    monkeypatch.setattr(ui.bridge, "simulate", False)
+    ui.backend._on_state(ui.bridge.current_state)
+    path = Path(os.environ["XDG_RUNTIME_DIR"]) / "tunedeck-status.json"
+    assert path.exists()
+    ui.close()
+    assert not path.exists()

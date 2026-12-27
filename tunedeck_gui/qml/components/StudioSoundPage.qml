@@ -150,8 +150,8 @@ ScrollView {
             }
             Label {
                 Layout.fillWidth: true
-                visible: backend.supportsEq && !backend.experimental && !backend.simulate
-                text: "EQ writes to hardware are experimental and off by default (set TUNEDECK_EXPERIMENTAL=1). Changes here stay local until then."
+                visible: backend.supportsEq && !backend.simulate
+                text: backend.eqNote || "Applied to sound from this computer while TuneDeck is running."
                 color: pal.textMuted
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap

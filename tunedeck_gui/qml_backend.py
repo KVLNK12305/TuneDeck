@@ -19,10 +19,13 @@ without loading any QML.
 from __future__ import annotations
 
 import itertools
+import json
+import os
 import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -36,8 +39,9 @@ from jblpc.controller import (
 )
 from jblpc.dsp import calculate_preamp_headroom
 from jblpc.lua_engine import LuaConfigSnapshot, LuaEngine, ensure_default_lua_config
-from jblpc.models import SUPPORTED_MODELS, BatteryScheme
-from jblpc.protocol import EQ_PRESET_NAMES, MODE_NAMES, NoiseMode, load_config, save_config
+from jblpc.host_eq import unavailable_reason
+from jblpc.models import SUPPORTED_MODELS, BatteryScheme, DeviceProfile, ProtocolFamily
+from jblpc.protocol import EQ_PRESET_NAMES, MODE_NAMES, NoiseMode, edit_config
 from jblpc.system_audio import (
     find_audio_mixer_cmd,
     get_system_volume,
@@ -48,7 +52,7 @@ from jblpc.system_audio import (
 
 from .bridge import GuiControllerBridge
 from .caelestia_theme import BUILTIN_THEMES, SidebarPalette, resolve_sidebar_palette
-from .device_art import get_device_image_path
+from .device_art import get_device_image_path, headset_art
 from .icons import ICON_CATALOG, resolve_icon_key
 
 # QML refers to noise modes by these keys; they are also what Lua hooks receive.
@@ -58,6 +62,15 @@ NOISE_KEYS: dict[NoiseMode, str] = {
     NoiseMode.TALKTHRU: "talkthru",
     NoiseMode.OFF: "off",
 }
+
+
+def mode_label(mode: NoiseMode, profile: DeviceProfile) -> str:
+    """JBL calls it "Ambient Aware"; everyone else says transparency."""
+    if mode is NoiseMode.AMBIENT_AWARE and profile.protocol_family is ProtocolFamily.OS_ONLY:
+        return "Transparency"
+    return MODE_NAMES[mode]
+
+
 NOISE_BY_KEY = {v: k for k, v in NOISE_KEYS.items()}
 NOISE_DESCRIPTIONS = {
     NoiseMode.ANC: "Blocks ambient noise",
@@ -176,6 +189,7 @@ class DeckBackend(QObject):
         self._last_battery = -1
         self._closing = False
         self._pending_update = None
+        self._published = ""
         self._dev: dict = {}
 
         self._hw_proxy = _BridgeHardwareProxy(bridge)
@@ -207,7 +221,7 @@ class DeckBackend(QObject):
         p = state.profile
         modes = supported_noise_modes(p)
         n_bands = p.eq_type.band_count
-        chips = [MODE_NAMES[m] for m in modes if m is not NoiseMode.OFF]
+        chips = [mode_label(m, p) for m in modes if m is not NoiseMode.OFF]
         if n_bands:
             chips.append(f"{n_bands}-Band EQ")
         if p.has_spatial_audio:
@@ -232,7 +246,7 @@ class DeckBackend(QObject):
             "noiseModes": [
                 {
                     "key": NOISE_KEYS[m],
-                    "label": MODE_NAMES[m],
+                    "label": mode_label(m, p),
                     "icon": NOISE_KEYS[m],
                     "description": NOISE_DESCRIPTIONS[m],
                     "shortcut": str(i + 1),
@@ -295,6 +309,8 @@ class DeckBackend(QObject):
     del _dp
 
     simulate = Property(bool, lambda self: bool(self.bridge.simulate), notify=stateChanged)
+    # Why the EQ can't be heard on this system; empty when it can (or in the simulator).
+    eqNote = Property(str, lambda self: "" if self.bridge.simulate else unavailable_reason() or "", notify=stateChanged)
     connectionMessage = Property(str, lambda self: self._connection_message, notify=stateChanged)
     experimental = Property(bool, lambda self: experimental_commands_enabled(), constant=True)
 
@@ -537,6 +553,7 @@ class DeckBackend(QObject):
 
     def _on_state(self, state: HeadsetState) -> None:
         self._refresh_device(state)
+        self._publish_status(state)
         self.stateChanged.emit()
         self.luaChanged.emit()  # activePresetName falls back to the device preset
         if state.connected and not self._was_connected:
@@ -554,6 +571,51 @@ class DeckBackend(QObject):
         if state.battery_level >= 0 and state.battery_level != self._last_battery:
             self._last_battery = state.battery_level
             self._run_hook("on_battery", {"battery": state.battery_level, "device": self._device_dict(state)})
+
+    def _publish_status(self, state: Optional[HeadsetState]) -> None:
+        """Tell desktop widgets (integrations/caelestia) about a connected real headset.
+
+        $XDG_RUNTIME_DIR/tunedeck-status.json exists only while there is one.
+        """
+        runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+        if not runtime_dir:
+            return
+        text = ""
+        if state is not None and state.connected and not self.bridge.simulate and not self._closing:
+            # Without a verified control link the mode is a guess, so it is left out.
+            modes = [{"key": m["key"], "label": m["label"]} for m in self._dev["noiseModes"]]
+            controllable = len(modes) > 1 and (
+                state.protocol_verified or state.profile.protocol_family is ProtocolFamily.OS_ONLY
+            )
+            known = state.noise_mode_reported or (state.protocol_verified and len(modes) > 1)
+            text = json.dumps({
+                "name": state.device_name,
+                "address": state.bt_address,
+                "battery": state.battery_level,
+                "battery_left": state.battery_left,
+                "battery_right": state.battery_right,
+                "battery_case": state.battery_case,
+                "charging": state.charging,
+                "wear_left": state.wear_left,
+                "wear_right": state.wear_right,
+                "art": headset_art(state.device_name, self.snapshot.headsets),
+                "noise_mode": self._dev["noiseMode"] if known else None,
+                "noise_label": mode_label(state.noise_mode, state.profile) if known else None,
+                "noise_modes": modes if controllable else [],
+            })
+        if text == self._published:
+            return
+        path = Path(runtime_dir) / "tunedeck-status.json"
+        try:
+            if text:
+                tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, path)
+            else:
+                path.unlink(missing_ok=True)
+            self._published = text
+        except OSError as e:
+            self._append_log(f"✗ Could not publish headset status: {e}")
 
     def _on_connection(self, connected: bool, message: str) -> None:
         self._connection_message = message
@@ -642,14 +704,14 @@ class DeckBackend(QObject):
         self._active_preset_id = preset.id
         self.bridge.set_all_eq_bands(bands)
         try:
-            cfg = load_config()
-            cfg["eq_preset"] = preset.name
-            cfg["eq_bands"] = bands
-            save_config(cfg)
+            with edit_config() as cfg:
+                cfg["eq_preset"] = preset.name
+                cfg["eq_bands"] = bands
         except Exception as e:
             self._append_log(f"✗ Could not save preset: {e}")
         self.luaChanged.emit()
-        self.toast(preset.name, f"Trim {preset.headroom_db:.1f} dB")
+        if self.eqNote == "":  # otherwise the bridge reports why it was not applied
+            self.toast(preset.name, f"Trim {preset.headroom_db:.1f} dB")
         self._run_hook("on_eq_change", {"preset": preset.name, "bands": bands})
 
     @Slot()
@@ -741,6 +803,7 @@ class DeckBackend(QObject):
     @Slot()
     def reloadLua(self) -> None:
         self.snapshot = self.lua.reload()
+        self._publish_status(self.bridge.current_state)
         self._apply_theme()
         self.luaChanged.emit()
         self._append_log("Reloaded init.lua and theme")
@@ -938,5 +1001,6 @@ class DeckBackend(QObject):
 
     def shutdown(self) -> None:
         self._closing = True
+        self._publish_status(None)
         self._lua_pool.shutdown(wait=True)
         self._audio_pool.shutdown(wait=True)
