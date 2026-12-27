@@ -21,11 +21,13 @@ import threading
 import time
 import datetime
 import subprocess
+import copy
 import re
 import os
 import sys
 import json
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -308,11 +310,30 @@ def load_config() -> dict:
     return config
 
 
+# shortcut: guards the threads of one process only; two TuneDeck processes saving
+# in the same instant can still lose one change. Use a file lock if that shows up.
+_CONFIG_LOCK = threading.RLock()
+
+
+@contextmanager
+def edit_config():
+    """Change settings without losing another thread's: `with edit_config() as cfg: ...`.
+
+    Nothing is written when the block raises or changes nothing.
+    """
+    with _CONFIG_LOCK:
+        config = load_config()
+        before = copy.deepcopy(config)
+        yield config
+        if config != before:
+            save_config(config)
+
+
 def save_config(config: dict):
     """Save configuration to file atomically.
 
-    Callers do read-modify-write with load_config(), so the dict they pass
-    back carries the TUNEDECK_BD/JBL_BD override; that is a per-session
+    The dict comes from load_config() (use edit_config() to change settings), so it
+    carries the TUNEDECK_BD/JBL_BD override; that is a per-session
     setting and must not be persisted over the user's saved address.
     The file is written to a temp file and renamed into place so a crash
     mid-write cannot leave a truncated config that breaks every later load.
@@ -328,7 +349,7 @@ def save_config(config: dict):
             on_disk = {}
         to_write["bluetooth_address"] = on_disk.get("bluetooth_address", "")
 
-    tmp_file = config_file.with_name(f".{config_file.name}.{os.getpid()}.tmp")
+    tmp_file = config_file.with_name(f".{config_file.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
         with open(tmp_file, "w", encoding="utf-8") as f:
@@ -1351,21 +1372,17 @@ def save_cached_race_channel(address: str, channel: Optional[int]) -> None:
     if not address:
         return
     try:
-        config = load_config()
-        cache = config.get("race_channels")
-        if not isinstance(cache, dict):
-            cache = {}
-        key = normalize_mac(address)
-        if channel is None:
-            if key not in cache:
-                return
-            cache.pop(key, None)
-        else:
-            if cache.get(key) == channel:
-                return
-            cache[key] = int(channel)
-        config["race_channels"] = cache
-        save_config(config)
+        with edit_config() as config:
+            cache = config.get("race_channels")
+            cache = dict(cache) if isinstance(cache, dict) else {}
+            key = normalize_mac(address)
+            if channel is None:
+                if key not in cache:
+                    return
+                cache.pop(key)
+            else:
+                cache[key] = int(channel)
+            config["race_channels"] = cache
     except ConfigError:
         pass
 

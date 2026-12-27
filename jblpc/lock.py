@@ -76,7 +76,11 @@ class SingleInstanceLock:
             raise InstanceLockError(f"Another instance of JBLPc is already running (locked by {self.lock_path}).") from e
 
     def release(self):
-        """Release the instance lock and remove the lockfile."""
+        """Release the instance lock.
+
+        The file stays: deleting it would let one process lock the deleted file
+        while another locks a new one, and both would believe they are alone.
+        """
         if self._file:
             try:
                 if fcntl:
@@ -88,11 +92,6 @@ class SingleInstanceLock:
             except OSError as err:
                 self._cleanup_error = str(err)
             self._file = None
-            try:
-                if self.lock_path.exists():
-                    self.lock_path.unlink()
-            except OSError as err:
-                self._cleanup_error = str(err)
 
     def __enter__(self):
         self.acquire()
