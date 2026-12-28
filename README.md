@@ -50,15 +50,15 @@ A terminal, desktop studio, tray deck, and CLI controller for JBL headphones and
 
 ## Status
 
-Tested on real hardware: Linux with a Tune 770NC (maintainer). Windows hardware control has not been confirmed yet; a Tune 255NC tester is helping. Everything else is untested or simulated.
+Tested on real hardware: Linux with a Tune 770NC (maintainer) and a Tune 255NC (tester on CachyOS). Windows hardware control has not been confirmed yet. Everything else is untested or simulated.
 
 | Feature | Status |
 |---|---|
 | Noise control, Airoha models (e.g. Tune 770NC) | Works on real hardware. Mode changes made on the headset are picked up. |
-| Noise control, Bluetooth LE models (e.g. Tune 255NC, Live 770NC, Tune 780NC) | New. Uses commands captured from real headsets, but TuneDeck itself has not been confirmed on one yet. |
+| Noise control, Bluetooth LE models (e.g. Tune 255NC, Live 770NC, Tune 780NC) | Works on a real Tune 255NC on Linux. Other models use the same captured commands but are not confirmed yet. |
 | Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). Bluetooth LE models also report it themselves. |
 | Equalizer | Linux with PipeWire and WirePlumber 0.5+: applied on the computer, for any connected Bluetooth headset, while the deck, Studio or terminal UI is running. Nothing is written to the headset, so it does not affect sound from your phone. Elsewhere, curves can only be edited and saved. |
-| Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand and only implemented for JBL. |
+| Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand: JBL, plus the OnePlus Nord Buds 3. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | TWS left/right/case battery, firmware | Read over Google Fast Pair, only when the headset does not answer the control protocol. Not yet confirmed on hardware. |
 | Speakers / PartyBox | Different protocol, not implemented. Simulator only. |
@@ -109,6 +109,21 @@ uv run pytest
 - **Optional extras for Hyprland + Caelestia:** `./scripts/setup-hyprland.sh` ([setup guide](docs/HYPRLAND_CAELESTIA_SETUP.md))
 
 Pair your headphones in your system Bluetooth settings first.
+
+### Uninstall
+
+Remove the shortcuts, autostart and background deck first, then the program:
+
+| Installed with | Run |
+|---|---|
+| `uv tool install` | `tunedeck setup --uninstall`, then `uv tool uninstall tunedeck` |
+| `pipx` / `pip` | `tunedeck setup --uninstall`, then `pipx uninstall tunedeck` / `pip uninstall tunedeck` |
+| `install-launcher.sh` (Linux) | `./scripts/install-launcher.sh --uninstall`, then delete the cloned folder |
+| `install-windows.ps1` | `powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Uninstall`, then delete the cloned folder |
+
+Your settings and battery history are kept. To remove them too, delete the `tunedeck` and `jblpc` folders in `~/.config`, `~/.local/share` and `~/.local/state` (Linux), or in `%APPDATA%` and `%LOCALAPPDATA%` (Windows).
+
+On Hyprland, also remove the TuneDeck lines from `hyprland.conf` or Caelestia's `hypr-user.lua`, and run `./scripts/setup-caelestia-card.sh --remove` if you added the dashboard card.
 
 ## Usage
 
@@ -176,7 +191,7 @@ Supported hotkey targets: `toggle`, `show`, `hide`, `cycle_noise`, `cycle_eq`, `
 | Command | Description |
 |---|---|
 | `status [--json]` | Connection state, model, noise mode, battery |
-| `anc` / `ambient` / `talkthru` / `noiseoff` | Set noise mode |
+| `anc` / `ambient` / `talkthru` / `off` | Set noise mode |
 | `battery` | Battery level |
 | `health [--json]` | Estimated battery health, cycles and retention trend |
 | `battery-log` | Record a battery reading into the health database |
