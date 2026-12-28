@@ -759,7 +759,7 @@ def cmd_help():
         ("anc", "Enable Active Noise Cancellation"),
         ("ambient", "Enable Ambient Aware"),
         ("talkthru", "Enable TalkThru mode"),
-        ("noiseoff", "Disable noise control"),
+        ("off", "Disable noise control (also: noiseoff)"),
         ("battery", "Check battery level (Single or Left/Right/Case)"),
         ("poweroff", "Power off headset remotely"),
         ("scan", "Scan for paired JBL devices"),
@@ -874,7 +874,7 @@ def run_cli(args: list[str]) -> int:
                 return cmd_ambient(controller)
             elif command == "talkthru":
                 return cmd_talkthru(controller)
-            elif command == "noiseoff":
+            elif command in ("off", "noiseoff"):
                 return cmd_noiseoff(controller)
             elif command == "battery":
                 return cmd_battery(controller)

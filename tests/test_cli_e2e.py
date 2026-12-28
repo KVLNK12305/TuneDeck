@@ -16,6 +16,7 @@ ALL_COMMANDS = [
     "scan",
     "diagnose",
     "battery-log",
+    "off",
     "noiseoff",
     "anc",
     "ambient",
@@ -100,7 +101,7 @@ def test_cli_command_every_model(isolated_env, model, command):
         else:
             assert result.returncode == 1, f"Expected non-zero on {model.model_id}"
             assert "not supported" in combined
-    elif command == "noiseoff":
+    elif command in ("off", "noiseoff"):
         has_noise = model.has_anc or model.has_ambient_aware or model.has_talkthru
         if has_noise:
             assert result.returncode == 0, f"Expected 0 for noiseoff on {model.model_id}: {combined}"
