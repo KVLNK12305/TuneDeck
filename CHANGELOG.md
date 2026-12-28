@@ -7,7 +7,7 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 ## [Unreleased]
 
 - `tunedeck cli off` turns noise control off; `noiseoff` still works (#2).
-- README: how to uninstall. Bluetooth LE noise control is confirmed on a Tune 255NC on Linux.
+- README: how to uninstall. Bluetooth LE noise control is confirmed on a Tune 255NC on Linux and Windows (#2).
 
 ## [0.5.0] Any-Brand Headsets, PipeWire Equalizer & JBL Bluetooth LE Control - 2026-12-27
 

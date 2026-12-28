@@ -50,12 +50,12 @@ A terminal, desktop studio, tray deck, and CLI controller for JBL headphones and
 
 ## Status
 
-Tested on real hardware: Linux with a Tune 770NC (maintainer) and a Tune 255NC (tester on CachyOS). Windows hardware control has not been confirmed yet. Everything else is untested or simulated.
+Tested on real hardware: Tune 770NC on Linux (maintainer), and Tune 255NC on Linux and Windows (tester, #2). Everything else is untested or simulated.
 
 | Feature | Status |
 |---|---|
 | Noise control, Airoha models (e.g. Tune 770NC) | Works on real hardware. Mode changes made on the headset are picked up. |
-| Noise control, Bluetooth LE models (e.g. Tune 255NC, Live 770NC, Tune 780NC) | Works on a real Tune 255NC on Linux. Other models use the same captured commands but are not confirmed yet. |
+| Noise control, Bluetooth LE models (e.g. Tune 255NC, Live 770NC, Tune 780NC) | Works on a real Tune 255NC on Linux and Windows. Other models use the same captured commands but are not confirmed yet. |
 | Battery level | Works, read from the OS Bluetooth stack (BlueZ D-Bus / UPower / Win32 PnP). Bluetooth LE models also report it themselves. |
 | Equalizer | Linux with PipeWire and WirePlumber 0.5+: applied on the computer, for any connected Bluetooth headset, while the deck, Studio or terminal UI is running. Nothing is written to the headset, so it does not affect sound from your phone. Elsewhere, curves can only be edited and saved. |
 | Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand: JBL, plus the OnePlus Nord Buds 3. |
