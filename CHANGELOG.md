@@ -6,6 +6,8 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ## [Unreleased]
 
+## [0.5.1] Windows Setup File, Arch Package ## [Unreleased] Demo Mode - 2026-12-31
+
 - Studio no longer has a simulation switch, in the header or the command palette. Start with `--sim` to explore without a headset; the header then says "Demo mode" instead of "Connected", and models TuneDeck can't control yet are labelled "Demo only" (#3).
 - Windows setup file: needs no Python, adds shortcuts, login startup and an entry in Installed apps. Attached to each release (#5).
 - Arch Linux package for the AUR, with launchers and a systemd user service (#4).
