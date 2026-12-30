@@ -1,0 +1,12 @@
+post_install() {
+  echo "Run 'tunedeck setup' as your normal user to start the Quick Deck now and at login."
+}
+
+post_upgrade() {
+  echo "Restart a running Quick Deck with: systemctl --user restart tunedeck-sidebar"
+}
+
+pre_remove() {
+  echo "If you ran 'tunedeck setup', turn off the login entry with:"
+  echo "  systemctl --user disable --now tunedeck-sidebar; rm -f ~/.config/autostart/tunedeck-sidebar.desktop"
+}

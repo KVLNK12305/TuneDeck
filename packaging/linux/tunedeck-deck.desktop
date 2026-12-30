@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TuneDeck Quick Deck
+GenericName=Headphone Quick Controls
+Comment=Compact tray icon and customizable audio control deck
+Exec=tunedeck-sidebar --toggle
+Icon=tunedeck
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=JBL;ANC;volume;tray;deck;

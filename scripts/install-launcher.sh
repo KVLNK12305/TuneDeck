@@ -60,40 +60,14 @@ if [ ! -f "$CONFIG_DIR/init.lua" ]; then
     echo "Created starter config: $CONFIG_DIR/init.lua"
 fi
 
-cat > "$DESKTOP_APP" <<EOF
-[Desktop Entry]
-Type=Application
-Name=TuneDeck
-GenericName=Headphone Controller
-Comment=Control JBL headphones, earbuds and speakers
-Exec=$BIN_DIR/tunedeck-gui
-Icon=$REPO_DIR/tunedeck_gui/assets/logo.png
-Terminal=false
-Categories=AudioVideo;Audio;
-Keywords=JBL;headphones;bluetooth;ANC;equalizer;
-Actions=Simulator;Deck;
-
-[Desktop Action Simulator]
-Name=Open in Demo Mode
-Exec=$BIN_DIR/tunedeck-gui --sim
-
-[Desktop Action Deck]
-Name=Toggle Quick Control Deck
-Exec=$BIN_DIR/tunedeck-sidebar --toggle
-EOF
-
-cat > "$DESKTOP_DECK" <<EOF
-[Desktop Entry]
-Type=Application
-Name=TuneDeck Quick Deck
-GenericName=Headphone Quick Controls
-Comment=Compact tray icon and customizable audio control deck
-Exec=$BIN_DIR/tunedeck-sidebar --toggle
-Icon=$REPO_DIR/tunedeck_gui/assets/logo.png
-Terminal=false
-Categories=AudioVideo;Audio;
-Keywords=JBL;ANC;volume;tray;deck;
-EOF
+# Same files as the Arch package, pointed at this checkout.
+install_entry() {
+    sed -e "s|^Exec=|Exec=$BIN_DIR/|" -e "s|^ExecStart=/usr/bin/|ExecStart=$BIN_DIR/|" \
+        -e "s|^Icon=.*|Icon=$REPO_DIR/tunedeck_gui/assets/logo.png|" \
+        "$REPO_DIR/packaging/linux/$(basename "$1")" > "$1"
+}
+install_entry "$DESKTOP_APP"
+install_entry "$DESKTOP_DECK"
 
 if [ "$INSTALL_TRAY" -eq 1 ]; then
     mkdir -p "$AUTOSTART_DIR"
@@ -113,22 +87,7 @@ EOF
     # Also register systemd --user service where available for crash resilience
     if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
         mkdir -p "$SYSTEMD_USER_DIR"
-        cat > "$SERVICE_FILE" <<EOF
-[Unit]
-Description=TuneDeck JBL Quick Deck & Tray Daemon
-After=graphical-session.target bluetooth.service
-PartOf=graphical-session.target
-
-[Service]
-Type=simple
-ExecStart=$BIN_DIR/tunedeck-sidebar --daemon
-Restart=on-failure
-RestartSec=2
-KillMode=process
-
-[Install]
-WantedBy=graphical-session.target
-EOF
+        install_entry "$SERVICE_FILE"
         systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
         systemctl --user daemon-reload
         systemctl --user enable --now tunedeck-sidebar.service

@@ -1,0 +1,49 @@
+# Maintainer: TuneDeck Contributors
+pkgname=tunedeck
+pkgver=0.5.1
+pkgrel=1
+pkgdesc="Terminal and desktop controller for JBL headphones, earbuds and speakers"
+arch=('any')
+url="https://github.com/KVLNK12305/TuneDeck"
+license=('MIT')
+depends=(
+  'bluez'
+  'pyside6'
+  'python'
+  'python-bleak'
+  'python-dbus-fast'
+  'python-platformdirs'
+  'python-rich'
+  'python-textual'
+  'qt6-declarative'
+)
+makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+optdepends=(
+  'libnotify: desktop notifications'
+  'lua: custom tiles and actions in init.lua'
+  'pipewire: equalizer'
+  'qt6-wayland: native Wayland windows'
+  'wireplumber: equalizer and volume control'
+)
+install=tunedeck.install
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+  cd TuneDeck
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd TuneDeck
+  python -m installer --destdir="$pkgdir" dist/tunedeck-$pkgver-*.whl
+
+  # `tunedeck update` and `tunedeck setup` read this to leave the install to pacman.
+  local info=("$pkgdir"/usr/lib/python*/site-packages/tunedeck-*.dist-info)
+  echo pacman > "${info[0]}/INSTALLER"
+
+  install -Dm644 -t "$pkgdir/usr/share/applications" packaging/linux/*.desktop
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" packaging/linux/tunedeck-sidebar.service
+  install -Dm644 assets/logo.png "$pkgdir/usr/share/pixmaps/tunedeck.png"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

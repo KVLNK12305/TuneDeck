@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=TuneDeck
+GenericName=Headphone Controller
+Comment=Control JBL headphones, earbuds and speakers
+Exec=tunedeck-gui
+Icon=tunedeck
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=JBL;headphones;bluetooth;ANC;equalizer;
+Actions=Simulator;Deck;
+
+[Desktop Action Simulator]
+Name=Open in Demo Mode
+Exec=tunedeck-gui --sim
+
+[Desktop Action Deck]
+Name=Toggle Quick Control Deck
+Exec=tunedeck-sidebar --toggle

@@ -1,0 +1,14 @@
+[Unit]
+Description=TuneDeck JBL Quick Deck & Tray Daemon
+After=graphical-session.target bluetooth.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tunedeck-sidebar --daemon
+Restart=on-failure
+RestartSec=2
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target
