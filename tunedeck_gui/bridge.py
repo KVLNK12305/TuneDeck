@@ -300,19 +300,6 @@ class GuiControllerBridge(QObject):
         self._cancel_connect()
         self._spawn(_worker)
 
-    def set_simulation_mode(self, enabled: bool):
-        """Toggle between hardware connection and simulator."""
-        def _worker():
-            if self.simulate == enabled:
-                return
-            self._replace_controller(simulate=enabled)
-            mode_str = "Simulator Mode" if enabled else "Hardware Mode"
-            self._connect_and_report(f"Switched to {mode_str}")
-
-        if self.simulate != enabled:
-            self._cancel_connect()
-        self._spawn(_worker)
-
     def set_noise_mode(self, mode: NoiseMode):
         """Change noise control mode."""
         def _worker():

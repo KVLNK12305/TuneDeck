@@ -638,10 +638,6 @@ class DeckBackend(QObject):
     def disconnectDevice(self) -> None:
         self.bridge.disconnect_device()
 
-    @Slot(bool)
-    def setSimulation(self, enabled: bool) -> None:
-        self.bridge.set_simulation_mode(bool(enabled))
-
     @Slot(str)
     def switchModel(self, name: str) -> None:
         if name and name != self._dev.get("displayName"):
@@ -941,7 +937,6 @@ class DeckBackend(QObject):
         for tid, spec in BUILTIN_THEMES.items():
             items.append({"id": f"theme:{tid}", "title": f"Theme: {spec['label']}", "group": "Theme", "hint": "", "icon": "sparkles"})
         items += [
-            {"id": "sim", "title": "Toggle simulation mode", "group": "Device", "hint": "Explore without hardware", "icon": "headphones"},
             {"id": "reload", "title": "Reload init.lua", "group": "Config", "hint": "Ctrl+R", "icon": "refresh"},
             {"id": "update", "title": "Check for updates", "group": "App", "hint": "", "icon": "refresh"},
         ]
@@ -961,7 +956,6 @@ class DeckBackend(QObject):
             "save_eq": self.saveEq,
             "action": lambda: self.triggerAction(arg, None),
             "theme": lambda: self.setThemePreset(arg),
-            "sim": lambda: self.setSimulation(not self.bridge.simulate),
             "reload": self.reloadLua,
             "update": self.checkForUpdates,
             "model": lambda: self.switchModel(arg),

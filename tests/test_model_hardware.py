@@ -227,7 +227,7 @@ def test_sim_only_models_refuse_hardware_and_dial_nothing(profile, os_ready, iso
     assert conn.connect_calls == 0
     assert "not implemented" in ctrl.last_error
     assert "--sim" in ctrl.last_error
-    assert profile.support_label == "Simulator only"
+    assert profile.support_label == "Demo only"
     assert not ctrl.connected
 
 

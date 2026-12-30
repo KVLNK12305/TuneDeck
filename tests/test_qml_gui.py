@@ -127,6 +127,16 @@ def test_both_windows_load_without_qml_warnings_at_every_width(make_ui):
     assert ui.qml_warnings == []
 
 
+def test_header_says_demo_mode_only_in_the_simulator(make_ui, monkeypatch):
+    ui = make_ui()
+    ui.open_studio("sound")
+    label = items(ui.studio, "connectionLabel")[0]
+    assert label.property("text").startswith("Demo mode")
+    monkeypatch.setattr(ui.bridge, "simulate", False)
+    ui.backend.stateChanged.emit()
+    assert label.property("text") == ui.backend.connectionMessage
+
+
 @pytest.mark.parametrize("model", [m.display_name for m in SUPPORTED_MODELS])
 def test_every_model_renders_cleanly(make_ui, model):
     """Each profile (EQ-less speakers, TWS trio, simulator-only) binds without errors."""
@@ -429,7 +439,7 @@ def test_speaker_model_has_three_bands_and_no_noise_control(make_ui):
     assert b.noiseModes == []
     assert len(b.eqLabels) == 3
     assert b.hardwareSupported is False
-    assert b.supportLabel == "Simulator only"
+    assert b.supportLabel == "Demo only"
     b.cycleNoise()  # must be a harmless no-op
     ui.show_deck()
     settle()
@@ -451,8 +461,8 @@ def test_model_list_labels_support(make_ui):
     ui = make_ui()
     labels = {m["name"]: m["support"] for m in ui.backend.models}
     assert len(labels) == len(SUPPORTED_MODELS)
-    assert set(labels.values()) <= {"Hardware", "Simulator only"}
-    assert labels["JBL Flip 6"] == "Simulator only"
+    assert set(labels.values()) <= {"Hardware", "Demo only"}
+    assert labels["JBL Flip 6"] == "Demo only"
 
 
 def test_health_history_reaches_the_ui(make_ui, tmp_path):
@@ -573,6 +583,7 @@ def test_command_palette_entries_and_dispatch(make_ui):
                      "action:focus_anc", "model:JBL Flip 6"):
         assert expected in ids
     assert "action:safe_cap" not in ids  # sliders are not commands
+    assert "sim" not in ids  # simulation is a start option (--sim), not a control (#3)
 
     b.runCommand("theme:amber")
     assert b.schemeName == "Cyber Amber"

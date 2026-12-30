@@ -144,7 +144,7 @@ class DeviceProfile:
         """Short label for model pickers: can TuneDeck control it, or only simulate it?"""
         if self.protocol_family is ProtocolFamily.OS_ONLY:
             return "Battery, EQ and noise control" if self.has_anc else "Battery and EQ"
-        return "Hardware" if self.is_hardware_supported else "Simulator only"
+        return "Hardware" if self.is_hardware_supported else "Demo only"
 
     def matches_name(self, device_name: str) -> bool:
         """Check if a Bluetooth broadcast name matches this model."""

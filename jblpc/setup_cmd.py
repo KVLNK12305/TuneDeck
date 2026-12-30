@@ -265,7 +265,7 @@ def _setup_linux(*, startup: bool, uninstall: bool) -> list[str]:
         "Keywords=JBL;headphones;bluetooth;ANC;equalizer;\n"
         "Actions=Simulator;Deck;\n\n"
         "[Desktop Action Simulator]\n"
-        "Name=Open in Simulation Mode\n"
+        "Name=Open in Demo Mode\n"
         f"Exec={gui_cmd} --sim\n\n"
         "[Desktop Action Deck]\n"
         "Name=Toggle Quick Control Deck\n"
@@ -416,7 +416,7 @@ def run_setup(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--no-startup", action="store_true", help="Skip registering login startup / tray autostart")
     parser.add_argument("--no-desktop", action="store_true", help="Skip creating Desktop shortcuts (Windows)")
     parser.add_argument("--no-start", action="store_true", help="Skip launching Quick SideDeck immediately")
-    parser.add_argument("--sim", action="store_true", help="Launch Quick SideDeck in offline simulation mode")
+    parser.add_argument("--sim", action="store_true", help="Launch Quick SideDeck in demo mode (no real headset)")
     parser.add_argument("--uninstall", action="store_true", help="Remove TuneDeck shortcuts, autostart, and stop daemon")
     args = parser.parse_args(argv)
 

@@ -20,7 +20,7 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
         "--sim",
         action="store_true",
         default=False,
-        help="Run in offline simulation mode without physical Bluetooth hardware",
+        help="Demo mode: explore TuneDeck without a real headset",
     )
     parser.add_argument(
         "--hardware",

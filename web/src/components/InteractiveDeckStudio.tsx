@@ -52,7 +52,7 @@ const MODELS: ModelSpec[] = [
   {
     id: 'flip_6',
     name: 'JBL Flip 6',
-    category: 'Portable Speaker · Simulator Only',
+    category: 'Portable Speaker · Demo Only',
     battery: 91,
     modes: [],
     freqs: ['Bass', 'Mid', 'Treble'],

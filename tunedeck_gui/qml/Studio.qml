@@ -76,8 +76,9 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Label {
+                        objectName: "connectionLabel"
                         Layout.fillWidth: true
-                        text: backend.connectionMessage
+                        text: backend.simulate ? "Demo mode: no real headset" : backend.connectionMessage
                         color: win.pal.textMuted
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -89,7 +90,6 @@ ApplicationWindow {
                     visible: !win.narrow
                     Layout.preferredWidth: win.compact ? 220 : 280
                 }
-                SimSwitch { visible: !win.narrow }
 
                 // Wide: every action inline.
                 PillButton {
@@ -129,12 +129,10 @@ ApplicationWindow {
             }
 
             // Narrow: model picker gets a full-width row of its own.
-            RowLayout {
+            ModelPicker {
+                objectName: "modelPickerRow"
                 visible: win.narrow
                 Layout.fillWidth: true
-                spacing: 10
-                ModelPicker { objectName: "modelPickerRow"; Layout.fillWidth: true }
-                SimSwitch {}
             }
         }
     }
@@ -257,12 +255,12 @@ ApplicationWindow {
             }
         }
 
-        // Banners: connection problems, protocol warnings, simulator-only models.
+        // Banners: connection problems, protocol warnings, demo-only models.
         Repeater {
             model: [
                 { show: backend.protocolWarning.length > 0, tone: "warning", text: backend.protocolWarning },
                 { show: !backend.hardwareSupported, tone: "neutral",
-                  text: backend.displayName + " is simulator only: TuneDeck has no verified protocol for it yet, so it can only be explored in Sim mode." },
+                  text: backend.displayName + " is demo only: TuneDeck has no verified protocol for it yet, so you can only explore it in demo mode (start TuneDeck with --sim)." },
             ]
             delegate: Rectangle {
                 required property var modelData

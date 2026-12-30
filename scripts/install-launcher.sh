@@ -74,7 +74,7 @@ Keywords=JBL;headphones;bluetooth;ANC;equalizer;
 Actions=Simulator;Deck;
 
 [Desktop Action Simulator]
-Name=Open in Simulation Mode
+Name=Open in Demo Mode
 Exec=$BIN_DIR/tunedeck-gui --sim
 
 [Desktop Action Deck]

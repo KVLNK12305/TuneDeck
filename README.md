@@ -61,7 +61,7 @@ Tested on real hardware: Tune 770NC on Linux (maintainer), and Tune 255NC on Lin
 | Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand: JBL, plus the OnePlus Nord Buds 3. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | TWS left/right/case battery, firmware | Read over Google Fast Pair, only when the headset does not answer the control protocol. Not yet confirmed on hardware. |
-| Speakers / PartyBox | Different protocol, not implemented. Simulator only. |
+| Speakers / PartyBox | Different protocol, not implemented. Demo only. |
 
 | OS | Hardware control |
 |---|---|

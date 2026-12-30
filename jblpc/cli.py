@@ -145,13 +145,13 @@ def cmd_models(controller: HeadsetController) -> int:
             anc_str,
             m.eq_type.value,
             "L/R/Case" if m.battery_scheme.value == "tws_trio" else "Single",
-            "[green]Hardware[/]" if m.is_hardware_supported else "[yellow]Simulator only[/]",
+            "[green]Hardware[/]" if m.is_hardware_supported else "[yellow]Demo only[/]",
         )
     console.print(table)
     hw = sum(1 for m in models if m.is_hardware_supported)
     console.print(
         f"[dim]{len(models)} cataloged models · {hw} controllable over Bluetooth · "
-        f"{len(models) - hw} simulator only (--sim) · unknown JBL names fall back to a generic profile[/]"
+        f"{len(models) - hw} demo only (--sim) · unknown JBL names fall back to a generic profile[/]"
     )
     return 0
 

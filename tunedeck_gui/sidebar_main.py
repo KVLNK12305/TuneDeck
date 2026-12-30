@@ -145,7 +145,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         prog="tunedeck-sidebar",
         description="TuneDeck Lua-Customizable Quick Control Deck (Linux / Windows / macOS)",
     )
-    parser.add_argument("--sim", action="store_true", default=False, help="Run in simulation mode")
+    parser.add_argument("--sim", action="store_true", default=False, help="Demo mode: explore TuneDeck without a real headset")
     parser.add_argument("--model", type=str, default=None, help="Override JBL model profile")
     parser.add_argument("--address", "-b", type=str, default=None, help="Bluetooth MAC address")
     parser.add_argument("--daemon", action="store_true", default=False, help="Run persistently in system tray")
