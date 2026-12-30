@@ -53,7 +53,7 @@ That suite loads both windows offscreen and fails on any QML warning.
    "Windows installer" workflow then builds the setup file, tests it (install,
    update, uninstall) and attaches it. To try it without a release, run the
    workflow by hand from the Actions tab.
-3. Copy `PKGBUILD` and `tunedeck.install` into the AUR repository, run
+3. Once the project has an AUR account (sign-ups were paused in December 2026): copy `PKGBUILD` and `tunedeck.install` into the AUR repository, run
    `makepkg --printsrcinfo > .SRCINFO` there, check it with `makepkg -si`, then
    commit and push.
 

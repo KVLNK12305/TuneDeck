@@ -37,7 +37,7 @@ RELEASES_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 
 # Installs that something else owns, and how the user updates them.
 PACKAGED_UPDATE_HINTS = {
-    "pacman": "Update it with your AUR helper, for example: yay -S tunedeck",
+    "pacman": f"How to update the Arch package: https://github.com/{REPO_OWNER}/{REPO_NAME}#arch-linux",
     "windows_installer": f"Download the new setup file and run it: {RELEASES_URL}",
 }
 

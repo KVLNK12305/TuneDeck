@@ -79,12 +79,16 @@ The file isn't signed with a paid certificate, so Windows SmartScreen may say "W
 
 The setup file doesn't add the `tunedeck` command to your `PATH`. For the command line, open **TuneDeck Terminal** from the Start menu or use the `uv` install below.
 
-### Arch Linux: AUR
+### Arch Linux
 
 ```bash
-yay -S tunedeck      # or paru, or makepkg
+git clone https://github.com/KVLNK12305/TuneDeck.git
+cd TuneDeck/packaging/aur
+makepkg -si          # builds and installs the package with pacman
 tunedeck setup       # as your normal user: starts the Quick Deck now and at login
 ```
+
+To update, run `git pull` and then `makepkg -si` in that folder. TuneDeck is **not on the AUR yet** (new AUR accounts are paused), so a `tunedeck` package there is not from this project.
 
 ### Every other install
 
@@ -134,7 +138,7 @@ Remove the shortcuts, autostart and background deck first, then the program:
 | Installed with | Run |
 |---|---|
 | Windows setup file | Settings > Apps > Installed apps > TuneDeck > Uninstall (this is the only step) |
-| AUR | `tunedeck setup --uninstall`, then `sudo pacman -R tunedeck` |
+| Arch package | `tunedeck setup --uninstall`, then `sudo pacman -R tunedeck` |
 | `uv tool install` | `tunedeck setup --uninstall`, then `uv tool uninstall tunedeck` |
 | `pipx` / `pip` | `tunedeck setup --uninstall`, then `pipx uninstall tunedeck` / `pip uninstall tunedeck` |
 | `install-launcher.sh` (Linux) | `./scripts/install-launcher.sh --uninstall`, then delete the cloned folder |
@@ -154,7 +158,7 @@ tunedeck cli status   # scriptable CLI
 tunedeck update       # check & install latest updates (or click Update in Studio / Tray)
 ```
 
-Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon. Installs from the AUR or the Windows setup file follow [releases](https://github.com/KVLNK12305/TuneDeck/releases/latest) instead: there `tunedeck update` tells you when a new version is out and how to get it.
+Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon. The Arch package and the Windows setup file follow [releases](https://github.com/KVLNK12305/TuneDeck/releases/latest) instead: there `tunedeck update` tells you when a new version is out and how to get it.
 
 > **One UI, two windows:** Studio and Quick Deck are QML views (`tunedeck_gui/qml/`) over one shared Python view model (`tunedeck_gui/qml_backend.py`), so a change in either window shows up in the other immediately. Both layouts are responsive: Studio reflows its header and cards at 1060 px and 760 px (minimum 420 px wide), and the deck sizes itself to its content.
 

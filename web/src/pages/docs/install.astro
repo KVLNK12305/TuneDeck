@@ -12,7 +12,9 @@ powershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1
 #   -NoPath       Skip adding %USERPROFILE%\\.local\\bin to user PATH
 #   -Uninstall    Remove installed shims, shortcuts, and startup entries`;
 
-const archInstallCmds = `yay -S tunedeck      # or paru, or makepkg
+const archInstallCmds = `git clone https://github.com/KVLNK12305/TuneDeck.git
+cd TuneDeck/packaging/aur
+makepkg -si
 tunedeck setup`;
 
 const linuxInstallCmds = `# Universal Linux desktop installer (Ubuntu, Debian, Fedora, Arch, GNOME, KDE, XFCE, Sway, SteamOS)
@@ -30,7 +32,7 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
 
 <DocsLayout
   title="Installation & Setup"
-  description="Install TuneDeck with the Windows setup file, the AUR, uv, pip, or the Linux and Hyprland scripts."
+  description="Install TuneDeck with the Windows setup file, the Arch package, uv, pip, or the Linux and Hyprland scripts."
   active="install"
 >
   <h1>Installation &amp; Setup</h1>
@@ -39,7 +41,7 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     <strong>Quick SideDeck (<code>tunedeck-sidebar</code>)</strong>,
     <strong>Terminal UI (<code>tunedeck</code>)</strong>, and <strong>CLI</strong> in a single
     package. On Windows, use the <a href="#windows-setup-file">setup file</a>; on Arch, use the
-    <a href="#arch-linux-aur">AUR package</a>. Everywhere else, install once with
+    <a href="#arch-linux">Arch package</a>. Everywhere else, install once with
     <code>uv tool install</code>, <code>pipx install</code>, or <code>pip install</code>, then run
     <code>tunedeck setup</code> to configure shortcuts, autostart, and activate the SideDeck right
     away.
@@ -67,12 +69,17 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     <code>uv</code>.
   </p>
 
-  <h2 id="arch-linux-aur">Arch Linux: AUR</h2>
+  <h2 id="arch-linux">Arch Linux</h2>
   <p>
     The package installs the commands, app launchers and a <code>systemd --user</code> service. Run
     <code>tunedeck setup</code> as your normal user to start the Quick Deck now and at login.
   </p>
   <pre><code set:text={archInstallCmds} /></pre>
+  <p>To update, run <code>git pull</code> and then <code>makepkg -si</code> in that folder.</p>
+  <blockquote>
+    <strong>Not on the AUR yet:</strong> New AUR accounts are paused, so a <code>tunedeck</code>
+    package there is not from this project.
+  </blockquote>
 
   <h2>Windows: Script (<code>scripts\install-windows.ps1</code>)</h2>
   <p>
@@ -129,9 +136,9 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
       <code>pip</code>, upgrades cleanly, and restarts the Quick Deck daemon if running.
     </li>
     <li>
-      <strong>AUR and Windows setup file:</strong> These follow GitHub releases.
-      <code>tunedeck update</code> tells you when a new version is out; get it with your AUR helper
-      (<code>yay -S tunedeck</code>) or by running the new setup file.
+      <strong>Arch package and Windows setup file:</strong> These follow GitHub releases.
+      <code>tunedeck update</code> tells you when a new version is out; get it by
+      rebuilding the <a href="#arch-linux">Arch package</a> or running the new setup file.
     </li>
     <li>
       <strong>Desktop UI:</strong> Click the <strong>Update</strong> button in the Audio Studio
@@ -147,7 +154,7 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
       Uninstall.
     </li>
     <li>
-      <strong>AUR:</strong> <code>tunedeck setup --uninstall</code>, then
+      <strong>Arch package:</strong> <code>tunedeck setup --uninstall</code>, then
       <code>sudo pacman -R tunedeck</code>.
     </li>
     <li>

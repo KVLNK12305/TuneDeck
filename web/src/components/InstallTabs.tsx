@@ -15,8 +15,8 @@ const TARGETS = [
   },
   {
     id: 'arch',
-    label: 'Arch (AUR)',
-    cmd: 'yay -S tunedeck      # or paru, or makepkg\n# As your normal user: start the Quick SideDeck now and at login\ntunedeck setup',
+    label: 'Arch Linux',
+    cmd: 'git clone https://github.com/KVLNK12305/TuneDeck.git\ncd TuneDeck/packaging/aur\nmakepkg -si\n# As your normal user: start the Quick SideDeck now and at login\ntunedeck setup',
   },
   {
     id: 'linux',

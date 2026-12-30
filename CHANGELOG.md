@@ -6,6 +6,8 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ## [Unreleased]
 
+- Arch Linux: install by building the package from this repository. It is not on the AUR yet because new AUR accounts are paused (#4).
+
 ## [0.5.1] Windows Setup File, Arch Package & Demo Mode - 2026-12-31
 
 - Studio no longer has a simulation switch, in the header or the command palette. Start with `--sim` to explore without a headset; the header then says "Demo mode" instead of "Connected", and models TuneDeck can't control yet are labelled "Demo only" (#3).
