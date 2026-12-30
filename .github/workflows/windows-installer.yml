@@ -1,0 +1,82 @@
+name: Windows installer
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: # builds and tests the setup file without a release
+
+permissions:
+  contents: write # attach the setup file to the release
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Read the version
+        run: |
+          $version = python -c "from jblpc import __version__; print(__version__)"
+          if ($env:GITHUB_EVENT_NAME -eq "release" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag $env:GITHUB_REF_NAME does not match version $version"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build the app
+        run: |
+          python -m pip install . pyinstaller==6.22.3 pillow
+          if ($LASTEXITCODE) { exit 1 }
+          python -c "from pathlib import Path; from PIL import Image; Path('build').mkdir(exist_ok=True); Image.open('assets/logo.png').save('build/logo.ico')"
+          pyinstaller --noconfirm packaging/windows/tunedeck.spec
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Build the setup file
+        run: |
+          choco install innosetup --yes --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" packaging\windows\tunedeck.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Install, run and uninstall it
+        run: |
+          $setup = "dist\TuneDeck-Setup-$env:VERSION.exe"
+          $app = "$env:LOCALAPPDATA\Programs\TuneDeck"
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TuneDeck\TuneDeck.lnk"
+          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\TuneDeck Quick Deck.lnk"
+          foreach ($pass in "install", "update over the running deck") {
+            $p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=startup" -PassThru
+            # Not -Wait: that also waits for the Quick Deck setup starts, which never exits.
+            $null = $p.Handle # keeps ExitCode readable
+            if (-not $p.WaitForExit(300000)) { throw "${pass}: setup did not finish in 5 minutes" }
+            if ($p.ExitCode) { throw "${pass}: setup exited with $($p.ExitCode)" }
+            & "$app\tunedeck.exe" cli --sim status
+            if ($LASTEXITCODE) { throw "${pass}: tunedeck cli failed" }
+            foreach ($f in $shortcut, $startup, "$env:APPDATA\tunedeck\init.lua") {
+              if (-not (Test-Path $f)) { throw "${pass}: missing $f" }
+            }
+            Start-Sleep 10
+            if (-not (Get-Process tunedeck-sidebar -ErrorAction SilentlyContinue)) { throw "${pass}: the Quick Deck is not running" }
+          }
+          Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          foreach ($f in "$app\tunedeck.exe", $shortcut, $startup) {
+            if (Test-Path $f) { throw "Uninstall left $f" }
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TuneDeck-Setup
+          path: dist/TuneDeck-Setup-*.exe
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:GITHUB_REF_NAME "dist/TuneDeck-Setup-$env:VERSION.exe" --clobber

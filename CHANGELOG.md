@@ -7,6 +7,7 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 ## [Unreleased]
 
 - Studio no longer has a simulation switch, in the header or the command palette. Start with `--sim` to explore without a headset; the header then says "Demo mode" instead of "Connected", and models TuneDeck can't control yet are labelled "Demo only" (#3).
+- Windows setup file: needs no Python, adds shortcuts, login startup and an entry in Installed apps. Attached to each release (#5).
 - Arch Linux package for the AUR, with launchers and a systemd user service (#4).
 - `tunedeck update` recognises both and tells you when a new release is out, instead of trying to change files it doesn't own (#4, #5).
 - `tunedeck cli` no longer crashes on Windows when its output goes to a file or a pipe.
