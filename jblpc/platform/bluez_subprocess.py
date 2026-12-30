@@ -83,7 +83,7 @@ def _check_bluetooth_service_running():
         res = subprocess.run(
             ["systemctl", "is-active", "bluetooth"],
             capture_output=True,
-            text=True,
+            encoding="utf-8", errors="replace",
             timeout=3,
         )
     except (OSError, subprocess.SubprocessError):
@@ -241,7 +241,7 @@ def get_system_battery_level_subprocess(address: str) -> Optional[int]:
     # 2. Fallback to upower
     try:
         res = subprocess.run(
-            ["upower", "-e"], capture_output=True, timeout=3, text=True
+            ["upower", "-e"], capture_output=True, timeout=3, encoding="utf-8", errors="replace"
         )
         if res.returncode == 0:
             mac_clean = address.replace(":", "_").lower()
@@ -251,7 +251,7 @@ def get_system_battery_level_subprocess(address: str) -> Optional[int]:
                         ["upower", "-i", line.strip()],
                         capture_output=True,
                         timeout=3,
-                        text=True,
+                        encoding="utf-8", errors="replace",
                     )
                     m = re.search(r"percentage:\s*(\d+)%", info.stdout)
                     if m:

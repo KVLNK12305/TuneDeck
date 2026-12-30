@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from .lua_engine import ensure_default_lua_config, get_user_lua_path
+from .protocol import PS_UTF8
 
 
 def _find_logo_png() -> Optional[Path]:
@@ -102,7 +103,7 @@ def generate_windows_ico(logo_png: Path, dest_ico: Path) -> bool:
         "    pay += d; off += len(d)\n"
         f"with open({str(dest_ico)!r}, 'wb') as f: f.write(hdr + bytes(ent) + bytes(pay))\n"
     )
-    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, encoding="utf-8", errors="replace", timeout=15)
     return res.returncode == 0 and dest_ico.exists()
 
 
@@ -136,7 +137,7 @@ def _create_windows_shortcut(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8", errors="replace",
         timeout=15,
     )
 
@@ -151,8 +152,8 @@ def _setup_windows(*, startup: bool, desktop: bool, uninstall: bool) -> list[str
     desktop_dir = Path.home() / "Desktop"
     try:
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
-            capture_output=True, text=True, timeout=5,
+            ["powershell", "-NoProfile", "-Command", PS_UTF8 + "[Environment]::GetFolderPath('Desktop')"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=5,
         )
         if r.returncode == 0 and r.stdout.strip():
             desktop_dir = Path(r.stdout.strip())

@@ -1,0 +1,2 @@
+# LF everywhere, also in Windows clones: CRLF breaks the shell scripts, PKGBUILD and systemd unit.
+* text=auto eol=lf

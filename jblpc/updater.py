@@ -98,7 +98,7 @@ def get_installed_commit(method: Optional[str] = None, repo_root: Optional[Path]
             res = subprocess.run(
                 ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=5,
             )
             if res.returncode == 0:
@@ -150,7 +150,7 @@ def check_for_updates(timeout: float = 5.0) -> UpdateStatus:
             fetch = subprocess.run(
                 ["git", "-C", str(repo_root), "fetch", "origin", "--quiet"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=max(5.0, timeout),
             )
             if fetch.returncode != 0:
@@ -167,14 +167,14 @@ def check_for_updates(timeout: float = 5.0) -> UpdateStatus:
             upstream = subprocess.run(
                 ["git", "-C", str(repo_root), "rev-parse", "@{u}"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=5,
             )
             target_ref = "@{u}" if upstream.returncode == 0 else "origin/main"
             latest_res = subprocess.run(
                 ["git", "-C", str(repo_root), "rev-parse", target_ref],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=5,
             )
             latest_sha = latest_res.stdout.strip() if latest_res.returncode == 0 else None
@@ -182,7 +182,7 @@ def check_for_updates(timeout: float = 5.0) -> UpdateStatus:
             count_res = subprocess.run(
                 ["git", "-C", str(repo_root), "rev-list", "--count", f"HEAD..{target_ref}"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=5,
             )
             behind = int(count_res.stdout.strip()) if count_res.returncode == 0 and count_res.stdout.strip().isdigit() else 0
@@ -268,7 +268,7 @@ def _systemd_daemon_active() -> bool:
         res = subprocess.run(
             ["systemctl", "--user", "is-active", "tunedeck-sidebar.service"],
             capture_output=True,
-            text=True,
+            encoding="utf-8", errors="replace",
             timeout=3,
         )
         return res.returncode == 0 and res.stdout.strip() == "active"
@@ -347,7 +347,7 @@ def _restart_daemon() -> bool:
 
 
 def _git(repo_root: Path, *args: str, timeout: float = 10) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo_root), *args], capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(["git", "-C", str(repo_root), *args], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _install_checkout(repo_root: Path) -> Optional[str]:
@@ -362,7 +362,7 @@ def _install_checkout(repo_root: Path) -> Optional[str]:
     else:
         cmd, label = [sys.executable, "-m", "pip", "install", "-e", str(repo_root)], "pip update"
     try:
-        res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=600)
+        res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, encoding="utf-8", errors="replace", timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"{label} failed: {exc}"
     if res.returncode != 0:
@@ -435,7 +435,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
             res = subprocess.run(
                 ["uv", "tool", "install", "--force", GIT_INSTALL_SPEC],
                 capture_output=True,
-                text=True,
+                encoding="utf-8", errors="replace",
                 timeout=180,
             )
             if res.returncode != 0:
@@ -453,7 +453,7 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
         res = subprocess.run(
             [sys.executable, "-m", "pip", "install", "--upgrade", GIT_INSTALL_SPEC],
             capture_output=True,
-            text=True,
+            encoding="utf-8", errors="replace",
             timeout=180,
         )
         if res.returncode != 0:

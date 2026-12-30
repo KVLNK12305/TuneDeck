@@ -39,7 +39,7 @@ def build_move_commands(dx: int, dy: int, title: str) -> list[list[str]]:
 def _run_first_ok(commands: list[list[str]]) -> bool:
     for cmd in commands:
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0)
+            res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=2.0)
         except (OSError, subprocess.SubprocessError):
             return False
         out = (res.stdout + res.stderr).strip().lower()

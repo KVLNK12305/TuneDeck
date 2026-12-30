@@ -53,6 +53,10 @@ FRAME_TYPE_NOTIFICATION = 0x5C
 
 MAX_FRAME_LENGTH = 4096
 
+# Put first in a PowerShell command whose output may hold names or paths: Windows
+# PowerShell otherwise writes pipes in the old OEM code page, and "é" arrives garbled.
+PS_UTF8 = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; "
+
 MAC_REGEX = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$")
 
 
@@ -609,7 +613,7 @@ def find_windows_jbl_devices() -> list[dict]:
     try:
         cmd = [
             "powershell.exe", "-NoProfile", "-Command",
-            "Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
+            PS_UTF8 + "Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
             "Where-Object { $_.FriendlyName -match 'JBL' -or $_.InstanceId -match 'VID&0001(0057|075A)' } | "
             "Select-Object FriendlyName, InstanceId, Status | ConvertTo-Json"
         ]
@@ -724,7 +728,7 @@ def check_bluetooth_service_running():
         return
     try:
         res = subprocess.run(
-            ["systemctl", "is-active", "bluetooth"], capture_output=True, text=True, timeout=3
+            ["systemctl", "is-active", "bluetooth"], capture_output=True, encoding="utf-8", errors="replace", timeout=3
         )
     except (OSError, subprocess.SubprocessError):
         return
@@ -1155,12 +1159,12 @@ def get_system_battery_level(address: str) -> Optional[int]:
 
     # Optional fallback to upower on Linux
     try:
-        res = subprocess.run(["upower", "-e"], capture_output=True, timeout=3, text=True)
+        res = subprocess.run(["upower", "-e"], capture_output=True, timeout=3, encoding="utf-8", errors="replace")
         if res.returncode == 0:
             mac_clean = address.replace(":", "_").lower()
             for line in res.stdout.splitlines():
                 if mac_clean in line.lower():
-                    info = subprocess.run(["upower", "-i", line.strip()], capture_output=True, timeout=3, text=True)
+                    info = subprocess.run(["upower", "-i", line.strip()], capture_output=True, timeout=3, encoding="utf-8", errors="replace")
                     m = re.search(r"percentage:\s*(\d+)%", info.stdout)
                     if m:
                         val = int(m.group(1))
@@ -1227,7 +1231,7 @@ def inspect_bluetooth_services(address: str, connected: bool = True) -> dict:
             clean_addr = address.replace(":", "").replace("-", "")
             cmd = [
                 "powershell.exe", "-NoProfile", "-Command",
-                f"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
+                PS_UTF8 + f"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
                 f"Where-Object {{ $_.InstanceId -like '*{clean_addr}*' }} | "
                 f"Select-Object FriendlyName, Status, InstanceId | ConvertTo-Json -Compress",
             ]

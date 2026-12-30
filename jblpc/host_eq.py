@@ -35,7 +35,7 @@ def unavailable_reason() -> Optional[str]:
     if not sys.platform.startswith("linux") or not all(map(shutil.which, ("pipewire", "pw-cli", "pw-dump", "wireplumber"))):
         return needs
     try:
-        out = subprocess.run(["wireplumber", "--version"], capture_output=True, text=True, timeout=3).stdout
+        out = subprocess.run(["wireplumber", "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=3).stdout
         major, minor = map(int, re.search(r"libwireplumber (\d+)\.(\d+)", out).groups())
     except (OSError, subprocess.SubprocessError, AttributeError):
         return needs

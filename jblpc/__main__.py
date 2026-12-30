@@ -19,6 +19,11 @@ from .controller import HeadsetController
 
 
 def main():
+    # Windows files, pipes and build logs often use cp1252, which cannot encode our symbols.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
     args = sys.argv[1:]
 
     # Package setup & SideDeck activation (`tunedeck setup`, `install`, `activate`, `--setup`)

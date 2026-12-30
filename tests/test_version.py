@@ -1,6 +1,9 @@
 """The package version has a single source: jblpc.__version__."""
 
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -25,3 +28,11 @@ def test_updater_fallback_uses_package_version(monkeypatch):
 
     monkeypatch.setattr(updater.importlib.metadata, "version", boom)
     assert updater._package_version() == jblpc.__version__
+
+
+def test_cli_output_survives_a_cp1252_pipe(tmp_path):
+    """Windows pipes default to cp1252, which has no emoji."""
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "XDG_CONFIG_HOME": str(tmp_path)}
+    res = subprocess.run([sys.executable, "-m", "jblpc", "cli", "--sim", "status"], cwd=ROOT, env=env, capture_output=True, timeout=30)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    assert "🎧" in res.stdout.decode("utf-8")

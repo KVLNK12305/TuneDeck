@@ -7,6 +7,8 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 ## [Unreleased]
 
 - Studio no longer has a simulation switch, in the header or the command palette. Start with `--sim` to explore without a headset; the header then says "Demo mode" instead of "Connected", and models TuneDeck can't control yet are labelled "Demo only" (#3).
+- `tunedeck cli` no longer crashes on Windows when its output goes to a file or a pipe.
+- Windows: `tunedeck setup` finds the Desktop folder, and headset names display correctly, when they contain letters such as "é".
 - `tunedeck cli off` turns noise control off; `noiseoff` still works (#2).
 - README: how to uninstall. Bluetooth LE noise control is confirmed on a Tune 255NC on Linux and Windows (#2).
 
