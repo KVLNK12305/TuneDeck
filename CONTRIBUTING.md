@@ -47,6 +47,16 @@ Keep layouts responsive: no fixed widths for text, `elide` instead of
 clipping, and add any new breakpoint behaviour to `tests/test_qml_gui.py`.
 That suite loads both windows offscreen and fails on any QML warning.
 
+## Releasing
+1. Set the version in `jblpc/__init__.py` and `pkgver` in `packaging/aur/PKGBUILD`, and date the changelog section.
+2. Tag the commit `vX.Y.Z`, push the tag, and publish a GitHub release for it. The
+   "Windows installer" workflow then builds the setup file, tests it (install,
+   update, uninstall) and attaches it. To try it without a release, run the
+   workflow by hand from the Actions tab.
+3. Copy `PKGBUILD` and `tunedeck.install` into the AUR repository, run
+   `makepkg --printsrcinfo > .SRCINFO` there, check it with `makepkg -si`, then
+   commit and push.
+
 ## Pull Requests
 1. Keep PRs focused on a single bug, feature, or area.
 2. Fill out the PR checklist completely—especially the hardware testing section.

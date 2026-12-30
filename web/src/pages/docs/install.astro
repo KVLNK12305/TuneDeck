@@ -9,8 +9,11 @@ powershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1
 # Optional flags:
 #   -NoStartup    Skip adding TuneDeck to Windows login startup
 #   -NoDesktop    Skip creating Desktop shortcuts
-#   -NoPath       Skip adding %LOCALAPPDATA%\\Programs\\TuneDeck to user PATH
+#   -NoPath       Skip adding %USERPROFILE%\\.local\\bin to user PATH
 #   -Uninstall    Remove installed shims, shortcuts, and startup entries`;
+
+const archInstallCmds = `yay -S tunedeck      # or paru, or makepkg
+tunedeck setup`;
 
 const linuxInstallCmds = `# Universal Linux desktop installer (Ubuntu, Debian, Fedora, Arch, GNOME, KDE, XFCE, Sway, SteamOS)
 bash ./scripts/install-launcher.sh
@@ -19,7 +22,7 @@ bash ./scripts/install-launcher.sh
 bash ./scripts/setup-hyprland.sh`;
 
 const devCommands = `# Override Bluetooth MAC address explicitly
-JBL_BD="AA:BB:CC:DD:EE:FF" tunedeck status
+JBL_BD="AA:BB:CC:DD:EE:FF" tunedeck cli status
 
 # Enable experimental write / probe features when supported by your profile
 TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
@@ -27,7 +30,7 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
 
 <DocsLayout
   title="Installation & Setup"
-  description="Install TuneDeck via uv, pip, Windows installer, or Arch + Hyprland scripts."
+  description="Install TuneDeck with the Windows setup file, the AUR, uv, pip, or the Linux and Hyprland scripts."
   active="install"
 >
   <h1>Installation &amp; Setup</h1>
@@ -35,7 +38,8 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     TuneDeck bundles the <strong>Audio Studio (<code>tunedeck-gui</code>)</strong>,
     <strong>Quick SideDeck (<code>tunedeck-sidebar</code>)</strong>,
     <strong>Terminal UI (<code>tunedeck</code>)</strong>, and <strong>CLI</strong> in a single
-    package — no manual virtual environment activation needed. Install once with
+    package. On Windows, use the <a href="#windows-setup-file">setup file</a>; on Arch, use the
+    <a href="#arch-linux-aur">AUR package</a>. Everywhere else, install once with
     <code>uv tool install</code>, <code>pipx install</code>, or <code>pip install</code>, then run
     <code>tunedeck setup</code> to configure shortcuts, autostart, and activate the SideDeck right
     away.
@@ -45,7 +49,32 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
 
   <DocsIllustration variant="install" />
 
-  <h2>Windows Setup (<code>scripts\install-windows.ps1</code>)</h2>
+  <h2 id="windows-setup-file">Windows: Setup File</h2>
+  <p>
+    Download <code>TuneDeck-Setup-&lt;version&gt;.exe</code> from the
+    <a href="https://github.com/KVLNK12305/TuneDeck/releases/latest">latest release</a> and run
+    it. It needs no Python and no administrator rights, adds shortcuts, and can start the Quick Deck
+    when you sign in.
+  </p>
+  <blockquote>
+    <strong>SmartScreen warning:</strong> The file isn't signed with a paid certificate, so Windows
+    may say "Windows protected your PC". If you downloaded it from the link above, choose
+    <strong>More info</strong>, then <strong>Run anyway</strong>.
+  </blockquote>
+  <p>
+    The setup file doesn't add the <code>tunedeck</code> command to your <code>PATH</code>. For the
+    command line, open <strong>TuneDeck Terminal</strong> from the Start menu or install with
+    <code>uv</code>.
+  </p>
+
+  <h2 id="arch-linux-aur">Arch Linux: AUR</h2>
+  <p>
+    The package installs the commands, app launchers and a <code>systemd --user</code> service. Run
+    <code>tunedeck setup</code> as your normal user to start the Quick Deck now and at login.
+  </p>
+  <pre><code set:text={archInstallCmds} /></pre>
+
+  <h2>Windows: Script (<code>scripts\install-windows.ps1</code>)</h2>
   <p>
     On Windows, TuneDeck includes a PowerShell setup script that provisions a dedicated installation
     experience without requiring manual terminal wrappers every time you want to adjust ANC or EQ:
@@ -58,7 +87,7 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
     </li>
     <li>
       Installs CLI shims (<code>tunedeck</code>, <code>tunedeck-gui</code>,
-      <code>tunedeck-sidebar</code>, <code>tunedeck-tui</code>, <code>jblpc</code>) into your
+      <code>tunedeck-sidebar</code>) into your
       user <code>PATH</code>.
     </li>
     <li>
@@ -82,10 +111,10 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
   <pre><code set:text={linuxInstallCmds} /></pre>
   <blockquote>
     <strong>Restarting the Linux daemon:</strong> When <code>tunedeck-sidebar.service</code> is
-    enabled under <code>systemd --user</code> (<code>Restart=always</code>), restart it with
+    enabled under <code>systemd --user</code> (<code>Restart=on-failure</code>), restart it with
     <code>systemctl --user restart tunedeck-sidebar.service</code> rather than
-    <code>tunedeck-sidebar --replace --daemon</code>, which would trigger systemd to respawn a
-    second instance. Use <code>--replace --daemon</code> only for standalone or Windows runs.
+    <code>tunedeck-sidebar --replace --daemon</code>, which stops the service's
+    instance and starts a new one outside systemd. Use <code>--replace --daemon</code> only for standalone or Windows runs.
   </blockquote>
 
   <h2>Updating TuneDeck</h2>
@@ -100,11 +129,38 @@ TUNEDECK_EXPERIMENTAL=1 tunedeck-gui`;
       <code>pip</code>, upgrades cleanly, and restarts the Quick Deck daemon if running.
     </li>
     <li>
+      <strong>AUR and Windows setup file:</strong> These follow GitHub releases.
+      <code>tunedeck update</code> tells you when a new version is out; get it with your AUR helper
+      (<code>yay -S tunedeck</code>) or by running the new setup file.
+    </li>
+    <li>
       <strong>Desktop UI:</strong> Click the <strong>Update</strong> button in the Audio Studio
       header bar, choose <strong>Check for Updates…</strong> from the Quick Deck tray menu, or run
       it from the <code>Ctrl+K</code> Command Palette.
     </li>
   </ul>
+
+  <h2>Uninstalling</h2>
+  <ul>
+    <li>
+      <strong>Windows setup file:</strong> Settings &gt; Apps &gt; Installed apps &gt; TuneDeck &gt;
+      Uninstall.
+    </li>
+    <li>
+      <strong>AUR:</strong> <code>tunedeck setup --uninstall</code>, then
+      <code>sudo pacman -R tunedeck</code>.
+    </li>
+    <li>
+      <strong>uv, pipx or pip:</strong> <code>tunedeck setup --uninstall</code>, then
+      <code>uv tool uninstall tunedeck</code>, <code>pipx uninstall tunedeck</code> or
+      <code>pip uninstall tunedeck</code>.
+    </li>
+    <li>
+      <strong>Scripts:</strong> run the same script with <code>--uninstall</code> (Linux) or
+      <code>-Uninstall</code> (Windows), then delete the cloned folder.
+    </li>
+  </ul>
+  <p>Your settings and battery history are kept.</p>
 
   <h2>Environment Variables</h2>
   <p>

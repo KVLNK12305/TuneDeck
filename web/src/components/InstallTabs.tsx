@@ -11,7 +11,12 @@ const TARGETS = [
   {
     id: 'win',
     label: 'Windows Setup',
-    cmd: 'uv tool install . && tunedeck setup\n# Or via script from repo:\npowershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1\n# Global hotkey: Ctrl+Alt+J · Start Menu + Startup + Tray SideDeck active',
+    cmd: '# Easiest, no Python needed: download and run TuneDeck-Setup-<version>.exe from\n# https://github.com/KVLNK12305/TuneDeck/releases/latest\n\n# Or with uv, which also adds the tunedeck commands to PATH:\nuv tool install git+https://github.com/KVLNK12305/TuneDeck.git\ntunedeck setup\n\n# Or via script from a clone of the repo:\npowershell -ExecutionPolicy Bypass -File .\\scripts\\install-windows.ps1\n# Global hotkey: Ctrl+Alt+J · Start Menu + Startup + Tray SideDeck active',
+  },
+  {
+    id: 'arch',
+    label: 'Arch (AUR)',
+    cmd: 'yay -S tunedeck      # or paru, or makepkg\n# As your normal user: start the Quick SideDeck now and at login\ntunedeck setup',
   },
   {
     id: 'linux',
@@ -21,7 +26,7 @@ const TARGETS = [
   {
     id: 'pip',
     label: 'pip / Source Dev',
-    cmd: 'python -m pip install .\ntunedeck setup       # activates Quick SideDeck\ntunedeck-gui --sim   # explore Audio Studio without hardware',
+    cmd: 'python -m pip install .\ntunedeck setup       # activates Quick SideDeck\ntunedeck-gui --sim   # explore Audio Studio without a headset (demo mode)',
   },
 ];
 

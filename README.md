@@ -71,9 +71,26 @@ Tested on real hardware: Tune 770NC on Linux (maintainer), and Tune 255NC on Lin
 
 ## Install
 
+### Windows: setup file
+
+Download `TuneDeck-Setup-<version>.exe` from the [latest release](https://github.com/KVLNK12305/TuneDeck/releases/latest) and run it. It needs no Python and no administrator rights, adds shortcuts and (if you want) starts the Quick Deck when you sign in.
+
+The file isn't signed with a paid certificate, so Windows SmartScreen may say "Windows protected your PC". If you downloaded it from the link above, choose **More info**, then **Run anyway**.
+
+The setup file doesn't add the `tunedeck` command to your `PATH`. For the command line, open **TuneDeck Terminal** from the Start menu or use the `uv` install below.
+
+### Arch Linux: AUR
+
+```bash
+yay -S tunedeck      # or paru, or makepkg
+tunedeck setup       # as your normal user: starts the Quick Deck now and at login
+```
+
+### Every other install
+
 Requires Python 3.10+. On Linux you need BlueZ running and your user in the `bluetooth` group (and `libxcb-cursor0` on X11).
 
-### Single-Command Global Install (No `.venv` Activation Required)
+#### Single-Command Global Install (No `.venv` Activation Required)
 
 `tunedeck` bundles the **TUI (`tunedeck`)**, **Audio Studio GUI (`tunedeck-gui`)**, **Quick SideDeck (`tunedeck-sidebar`)**, and **CLI (`tunedeck cli` / `jblpc`)** in one package:
 
@@ -88,7 +105,7 @@ tunedeck setup
 
 `tunedeck setup` adds Start Menu / Desktop / XDG launchers + Login Startup (`Ctrl+Alt+J` on Windows, tray/systemd on Linux) and immediately starts the Quick Control SideDeck in the background. Use `--no-startup`, `--no-desktop`, `--no-start`, `--sim`, or `--uninstall` as needed.
 
-### From Source / Development (`.venv`)
+#### From Source / Development (`.venv`)
 
 ```bash
 git clone https://github.com/KVLNK12305/TuneDeck.git
@@ -97,7 +114,7 @@ uv sync
 uv run pytest
 ```
 
-### One-Command Desktop, Shortcuts & Tray Autostart Setup
+#### One-Command Desktop, Shortcuts & Tray Autostart Setup
 
 - **Windows 10/11:**
   ```powershell
@@ -116,6 +133,8 @@ Remove the shortcuts, autostart and background deck first, then the program:
 
 | Installed with | Run |
 |---|---|
+| Windows setup file | Settings > Apps > Installed apps > TuneDeck > Uninstall (this is the only step) |
+| AUR | `tunedeck setup --uninstall`, then `sudo pacman -R tunedeck` |
 | `uv tool install` | `tunedeck setup --uninstall`, then `uv tool uninstall tunedeck` |
 | `pipx` / `pip` | `tunedeck setup --uninstall`, then `pipx uninstall tunedeck` / `pip uninstall tunedeck` |
 | `install-launcher.sh` (Linux) | `./scripts/install-launcher.sh --uninstall`, then delete the cloned folder |
@@ -135,7 +154,7 @@ tunedeck cli status   # scriptable CLI
 tunedeck update       # check & install latest updates (or click Update in Studio / Tray)
 ```
 
-Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon.
+Add `--sim --model "JBL Tune 770NC"` to any of them to run without hardware. Use `tunedeck update --check` to check without installing; `tunedeck update` auto-detects `git` clones, `uv tool` installs, or `pip` environments and cleanly restarts the Quick Deck daemon. Installs from the AUR or the Windows setup file follow [releases](https://github.com/KVLNK12305/TuneDeck/releases/latest) instead: there `tunedeck update` tells you when a new version is out and how to get it.
 
 > **One UI, two windows:** Studio and Quick Deck are QML views (`tunedeck_gui/qml/`) over one shared Python view model (`tunedeck_gui/qml_backend.py`), so a change in either window shows up in the other immediately. Both layouts are responsive: Studio reflows its header and cards at 1060 px and 760 px (minimum 420 px wide), and the deck sizes itself to its content.
 
