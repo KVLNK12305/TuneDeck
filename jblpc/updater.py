@@ -5,6 +5,8 @@ Supports:
 - Git checkout / editable installs (`git pull --ff-only` + `uv sync` / `pip install -e .`)
 - Global `uv tool` installs (`uv tool install --force git+https://github.com/KVLNK12305/TuneDeck.git`)
 - Standard `pip` / `.venv` installs (`pip install --upgrade git+https://github.com/KVLNK12305/TuneDeck.git`)
+- Arch package and Windows setup file: these follow GitHub releases and are never changed from here;
+  the user is told how to update instead.
 """
 
 from __future__ import annotations
@@ -13,12 +15,14 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -28,6 +32,14 @@ REPO_NAME = "TuneDeck"
 REPO_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}.git"
 GIT_INSTALL_SPEC = f"git+{REPO_URL}"
 GITHUB_COMMITS_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/commits/main"
+GITHUB_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+RELEASES_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+
+# Installs that something else owns, and how the user updates them.
+PACKAGED_UPDATE_HINTS = {
+    "pacman": "Update it with your AUR helper, for example: yay -S tunedeck",
+    "windows_installer": f"Download the new setup file and run it: {RELEASES_URL}",
+}
 
 
 @dataclass
@@ -72,10 +84,20 @@ def _find_git_root() -> Optional[Path]:
 
 
 def detect_install_method() -> tuple[str, Optional[Path]]:
-    """Return `(method, repo_root)` where method is `'git'`, `'uv_tool'`, or `'pip'`."""
+    """Return `(method, repo_root)`: `'windows_installer'`, `'git'`, `'pacman'`, `'uv_tool'` or `'pip'`."""
+    if getattr(sys, "frozen", False):
+        return "windows_installer", None
+
     git_root = _find_git_root()
     if git_root is not None and shutil.which("git"):
         return "git", git_root
+
+    try:
+        # The PKGBUILD writes "pacman" into the standard INSTALLER file.
+        if (importlib.metadata.distribution("tunedeck").read_text("INSTALLER") or "").strip() == "pacman":
+            return "pacman", None
+    except importlib.metadata.PackageNotFoundError:
+        pass
 
     # Do not resolve(): a uv tool venv's python is a symlink to the base interpreter,
     # which would erase the "uv/tools" path segment.
@@ -120,17 +142,51 @@ def get_installed_commit(method: Optional[str] = None, repo_root: Optional[Path]
     return None
 
 
-def _fetch_latest_github_commit(timeout: float = 5.0) -> tuple[Optional[str], Optional[str]]:
-    """Fetch `(sha, summary)` of `main` HEAD from GitHub API."""
-    req = urllib.request.Request(
-        GITHUB_COMMITS_API,
+def _github_request(url: str) -> urllib.request.Request:
+    return urllib.request.Request(
+        url,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "TuneDeck-Updater",
         },
     )
+
+
+def _fetch_latest_release(timeout: float = 5.0) -> Optional[dict]:
+    """Fetch the latest published GitHub release."""
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(_github_request(GITHUB_RELEASE_API), timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return data if isinstance(data, dict) else None
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def _check_packaged(method: str, timeout: float) -> UpdateStatus:
+    """Compare the installed version with the latest release."""
+    version = _package_version()
+    hint = PACKAGED_UPDATE_HINTS[method]
+    release = _fetch_latest_release(timeout)
+    if release is None:
+        return UpdateStatus(False, False, method, version, message=f"Could not reach GitHub to check for updates. {hint}")
+    tag = str(release.get("tag_name") or "")
+    newer = _version_tuple(tag) > _version_tuple(version)
+    if newer and method == "windows_installer":
+        # The setup file is attached some minutes after the release is published.
+        newer = any(str(a.get("name", "")).endswith(".exe") for a in release.get("assets") or [])
+    if newer:
+        return UpdateStatus(True, True, method, version, message=f"TuneDeck {tag.lstrip('v')} is available (you have {version}). {hint}")
+    return UpdateStatus(True, False, method, version, message=f"TuneDeck is up to date ({version}).")
+
+
+def _fetch_latest_github_commit(timeout: float = 5.0) -> tuple[Optional[str], Optional[str]]:
+    """Fetch `(sha, summary)` of `main` HEAD from GitHub API."""
+    try:
+        with urllib.request.urlopen(_github_request(GITHUB_COMMITS_API), timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         sha = data.get("sha")
         msg = ((data.get("commit") or {}).get("message") or "").splitlines()[0]
@@ -140,8 +196,10 @@ def _fetch_latest_github_commit(timeout: float = 5.0) -> tuple[Optional[str], Op
 
 
 def check_for_updates(timeout: float = 5.0) -> UpdateStatus:
-    """Check whether TuneDeck has upstream updates on `main`."""
+    """Check whether TuneDeck has upstream updates on `main` (packaged installs: a newer release)."""
     method, repo_root = detect_install_method()
+    if method in PACKAGED_UPDATE_HINTS:
+        return _check_packaged(method, timeout)
     version = _package_version()
     current_commit = get_installed_commit(method, repo_root)
 
@@ -382,6 +440,12 @@ def run_update(*, check_only: bool = False, restart_daemon: bool = True) -> Upda
         )
 
     method, repo_root = detect_install_method()
+    if method in PACKAGED_UPDATE_HINTS:
+        status = check_for_updates()
+        if status.available and method == "windows_installer":
+            webbrowser.open(RELEASES_URL)
+        return UpdateResult(ok=status.ok, updated=False, method=method, message=status.message)
+
     was_running = False
     if restart_daemon:
         was_running = _stop_running_daemon()

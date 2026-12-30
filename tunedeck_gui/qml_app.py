@@ -195,7 +195,9 @@ class TuneDeckUi(QObject):
             return
         import subprocess
 
-        args = [sys.executable, "-m", "tunedeck_gui.sidebar_main", "--toggle"]
+        from jblpc.setup_cmd import windowless_command
+
+        args = [*windowless_command("tunedeck-sidebar", "tunedeck_gui.sidebar_main"), "--toggle"]
         if self.bridge.simulate:
             args.append("--sim")
         subprocess.Popen(args, start_new_session=True)

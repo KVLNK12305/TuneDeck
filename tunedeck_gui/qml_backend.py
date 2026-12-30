@@ -145,7 +145,7 @@ class DeckBackend(QObject):
     quitRequested = Signal()
     trayNotifyRequested = Signal(str, str)
     trayAccentChanged = Signal()
-    updateOffered = Signal(str)
+    updateOffered = Signal(str, str)  # message, button label ("" when TuneDeck cannot act on it)
 
     # Cross-thread delivery of background results onto the GUI thread.
     _volumeRead = Signal(object, bool)
@@ -893,7 +893,8 @@ class DeckBackend(QObject):
             self.toast("Up to date", status.message, "success")
         else:
             self._pending_update = status
-            self.updateOffered.emit(status.message)
+            action = {"pacman": "", "windows_installer": "Open download page"}.get(status.method, "Install")
+            self.updateOffered.emit(status.message, action)
 
     @Slot()
     def installUpdate(self) -> None:
@@ -901,15 +902,17 @@ class DeckBackend(QObject):
 
         if self._pending_update is None:
             return
+        if self._pending_update.method != "windows_installer":  # that one only opens a web page
+            self.toast("Updating", "Installing the latest TuneDeck…")
         self._pending_update = None
-        self.toast("Updating", "Installing the latest TuneDeck…")
         threading.Thread(
             target=lambda: self._updateApplied.emit(run_update(check_only=False, restart_daemon=True)),
             daemon=True,
         ).start()
 
     def _on_update_applied(self, res) -> None:
-        self.toast("Update complete" if res.ok else "Update failed", res.message, "success" if res.ok else "error")
+        title = "Update failed" if not res.ok else "Update complete" if res.updated else "Updates"
+        self.toast(title, res.message, "success" if res.ok else "error")
         if res.ok and res.restarted_daemon:
             self.quitRequested.emit()
 

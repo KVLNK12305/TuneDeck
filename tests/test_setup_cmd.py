@@ -1,9 +1,11 @@
 """Tests for zero-venv package installation metadata, built-in setup, and SideDeck activation."""
 
-from pathlib import Path
 import sys
 import tomllib
+from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from jblpc import setup_cmd
 from tunedeck_gui.sidebar_main import parse_args as parse_sidebar_args
@@ -69,6 +71,7 @@ def test_setup_windows_creates_shortcuts(tmp_path, monkeypatch):
     """Windows setup writes Start Menu, Desktop, and Startup shortcuts via COM helper."""
     monkeypatch.setattr(setup_cmd.sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setattr(setup_cmd, "detect_install_method", lambda: ("pip", None))
     created_lnks = []
 
     monkeypatch.setattr(setup_cmd, "generate_windows_ico", lambda png, ico: False)
@@ -115,3 +118,38 @@ def test_sidebar_cli_flags_include_setup_and_no_tray():
     assert args.setup is True
     assert args.no_tray is True
     assert args.sim is True
+
+
+def test_setup_leaves_launchers_to_the_arch_package(tmp_path, monkeypatch):
+    """Per-user copies from an older pip install would hide the packaged ones, so they go."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(setup_cmd.shutil, "which", lambda name: None)
+    old = tmp_path / "share" / "applications" / "tunedeck.desktop"
+    old.parent.mkdir(parents=True)
+    old.write_text("old")
+    monkeypatch.setattr(setup_cmd, "detect_install_method", lambda: ("pacman", None))
+    setup_cmd._setup_linux(startup=True, uninstall=False)
+    assert not old.exists()
+    assert (tmp_path / "config" / "autostart" / "tunedeck-sidebar.desktop").exists()
+
+
+def test_setup_leaves_shortcuts_to_the_windows_installer(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(setup_cmd, "detect_install_method", lambda: ("windows_installer", None))
+    monkeypatch.setattr(setup_cmd, "_create_windows_shortcut", lambda *a: pytest.fail("installer owns shortcuts"))
+    monkeypatch.setattr("tunedeck_gui.sidebar_main.send_ipc_command", lambda cmd, sock=None: False)
+    menu = tmp_path / "Microsoft/Windows/Start Menu/Programs/TuneDeck"
+    menu.mkdir(parents=True)
+    setup_cmd._setup_windows(startup=True, desktop=True, uninstall=False)
+    setup_cmd._setup_windows(startup=False, desktop=False, uninstall=True)
+    assert menu.exists()
+
+
+def test_windowless_command_uses_the_built_programs_when_frozen(tmp_path, monkeypatch):
+    exe = tmp_path / "tunedeck-sidebar"
+    exe.touch()
+    monkeypatch.setattr(setup_cmd.sys, "executable", str(tmp_path / "tunedeck"))
+    monkeypatch.setattr(setup_cmd.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(setup_cmd.sys, "platform", "linux")
+    assert setup_cmd.windowless_command("tunedeck-sidebar", "x") == [str(exe)]

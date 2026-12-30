@@ -22,6 +22,7 @@ from typing import Optional
 
 from .lua_engine import ensure_default_lua_config, get_user_lua_path
 from .protocol import PS_UTF8
+from .updater import detect_install_method
 
 
 def _find_logo_png() -> Optional[Path]:
@@ -61,6 +62,13 @@ def _resolve_entrypoint(name: str) -> list[str]:
     if name == "tunedeck-sidebar":
         return [str(_resolve_python_windowless()), "-m", "tunedeck_gui.sidebar_main"]
     return [sys.executable, "-m", "jblpc"]
+
+
+def windowless_command(name: str, module: str) -> list[str]:
+    """Command to start a desktop entrypoint without opening a console window."""
+    if getattr(sys, "frozen", False):
+        return _resolve_entrypoint(name)  # no interpreter to pass "-m" to
+    return [str(_resolve_python_windowless()), "-m", module]
 
 
 def ensure_platform_lua_config(target_path: Optional[Path] = None) -> tuple[Path, bool]:
@@ -167,9 +175,12 @@ def _setup_windows(*, startup: bool, desktop: bool, uninstall: bool) -> list[str
     startup_lnk = startup_dir / "TuneDeck Quick Deck.lnk"
     config_ico = get_user_lua_path().parent / "logo.ico"
 
+    packaged = detect_install_method()[0] == "windows_installer"
     if uninstall:
         from tunedeck_gui.sidebar_main import send_ipc_command
         send_ipc_command("quit")
+        if packaged:
+            return ["Stopped the Quick Deck. To remove TuneDeck, use Windows Settings > Apps > Installed apps."]
         for p in (app_lnk, deck_lnk, desk_app_lnk, desk_deck_lnk, startup_lnk, config_ico):
             try:
                 if p.exists():
@@ -180,6 +191,9 @@ def _setup_windows(*, startup: bool, desktop: bool, uninstall: bool) -> list[str
             shutil.rmtree(start_menu_dir, ignore_errors=True)
         messages.append("Removed TuneDeck Start Menu, Desktop, and Startup shortcuts.")
         return messages
+
+    if packaged:
+        return ["Shortcuts and login startup are managed by the TuneDeck setup file."]
 
     logo_png = _find_logo_png()
     icon_target = config_ico if (logo_png and generate_windows_ico(logo_png, config_ico)) else logo_png
@@ -217,6 +231,43 @@ def _setup_windows(*, startup: bool, desktop: bool, uninstall: bool) -> list[str
     return messages
 
 
+def _write_linux_launchers(app_desktop: Path, deck_desktop: Path, gui_cmd: str, sidebar_cmd: str, icon_line: str) -> None:
+    app_desktop.parent.mkdir(parents=True, exist_ok=True)
+    app_desktop.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=TuneDeck\n"
+        "GenericName=Headphone Controller\n"
+        "Comment=Control JBL headphones, earbuds and speakers\n"
+        f"Exec={gui_cmd}\n"
+        f"{icon_line}"
+        "Terminal=false\n"
+        "Categories=AudioVideo;Audio;\n"
+        "Keywords=JBL;headphones;bluetooth;ANC;equalizer;\n"
+        "Actions=Simulator;Deck;\n\n"
+        "[Desktop Action Simulator]\n"
+        "Name=Open in Demo Mode\n"
+        f"Exec={gui_cmd} --sim\n\n"
+        "[Desktop Action Deck]\n"
+        "Name=Toggle Quick Control Deck\n"
+        f"Exec={sidebar_cmd} --toggle\n",
+        encoding="utf-8",
+    )
+    deck_desktop.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=TuneDeck Quick Deck\n"
+        "GenericName=Headphone Quick Controls\n"
+        "Comment=Compact tray icon and customizable audio control deck\n"
+        f"Exec={sidebar_cmd} --toggle\n"
+        f"{icon_line}"
+        "Terminal=false\n"
+        "Categories=AudioVideo;Audio;\n"
+        "Keywords=JBL;ANC;volume;tray;deck;\n",
+        encoding="utf-8",
+    )
+
+
 def _setup_linux(*, startup: bool, uninstall: bool) -> list[str]:
     messages: list[str] = []
     xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
@@ -252,44 +303,17 @@ def _setup_linux(*, startup: bool, uninstall: bool) -> list[str]:
     logo_png = _find_logo_png()
     icon_line = f"Icon={logo_png}\n" if logo_png else "Icon=audio-headphones\n"
 
-    apps_dir.mkdir(parents=True, exist_ok=True)
-    app_desktop.write_text(
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=TuneDeck\n"
-        "GenericName=Headphone Controller\n"
-        "Comment=Control JBL headphones, earbuds and speakers\n"
-        f"Exec={gui_cmd}\n"
-        f"{icon_line}"
-        "Terminal=false\n"
-        "Categories=AudioVideo;Audio;\n"
-        "Keywords=JBL;headphones;bluetooth;ANC;equalizer;\n"
-        "Actions=Simulator;Deck;\n\n"
-        "[Desktop Action Simulator]\n"
-        "Name=Open in Demo Mode\n"
-        f"Exec={gui_cmd} --sim\n\n"
-        "[Desktop Action Deck]\n"
-        "Name=Toggle Quick Control Deck\n"
-        f"Exec={sidebar_cmd} --toggle\n",
-        encoding="utf-8",
-    )
-    deck_desktop.write_text(
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=TuneDeck Quick Deck\n"
-        "GenericName=Headphone Quick Controls\n"
-        "Comment=Compact tray icon and customizable audio control deck\n"
-        f"Exec={sidebar_cmd} --toggle\n"
-        f"{icon_line}"
-        "Terminal=false\n"
-        "Categories=AudioVideo;Audio;\n"
-        "Keywords=JBL;ANC;volume;tray;deck;\n",
-        encoding="utf-8",
-    )
-    messages.append(f"Installed Linux application entries in {apps_dir}")
-
-    if shutil.which("update-desktop-database"):
-        subprocess.run(["update-desktop-database", str(apps_dir)], capture_output=True)
+    # The Arch package ships the launchers and the unit; per-user copies would hide them.
+    packaged = detect_install_method()[0] == "pacman"
+    if packaged:
+        for p in (app_desktop, deck_desktop, service_file):
+            p.unlink(missing_ok=True)
+        messages.append("Using the application entries from the Arch package")
+    else:
+        _write_linux_launchers(app_desktop, deck_desktop, gui_cmd, sidebar_cmd, icon_line)
+        messages.append(f"Installed Linux application entries in {apps_dir}")
+        if shutil.which("update-desktop-database"):
+            subprocess.run(["update-desktop-database", str(apps_dir)], capture_output=True)
 
     if startup:
         autostart_dir.mkdir(parents=True, exist_ok=True)
@@ -310,22 +334,23 @@ def _setup_linux(*, startup: bool, uninstall: bool) -> list[str]:
         if shutil.which("systemctl"):
             chk = subprocess.run(["systemctl", "--user", "status"], capture_output=True)
             if chk.returncode in (0, 3):  # systemd user manager active
-                systemd_dir.mkdir(parents=True, exist_ok=True)
-                service_file.write_text(
-                    "[Unit]\n"
-                    "Description=TuneDeck JBL Quick Deck & Tray Daemon\n"
-                    "After=graphical-session.target bluetooth.service\n"
-                    "PartOf=graphical-session.target\n\n"
-                    "[Service]\n"
-                    "Type=simple\n"
-                    f"ExecStart={sidebar_cmd} --daemon\n"
-                    "Restart=on-failure\n"
-                    "RestartSec=2\n"
-                    "KillMode=process\n\n"
-                    "[Install]\n"
-                    "WantedBy=graphical-session.target\n",
-                    encoding="utf-8",
-                )
+                if not packaged:
+                    systemd_dir.mkdir(parents=True, exist_ok=True)
+                    service_file.write_text(
+                        "[Unit]\n"
+                        "Description=TuneDeck JBL Quick Deck & Tray Daemon\n"
+                        "After=graphical-session.target bluetooth.service\n"
+                        "PartOf=graphical-session.target\n\n"
+                        "[Service]\n"
+                        "Type=simple\n"
+                        f"ExecStart={sidebar_cmd} --daemon\n"
+                        "Restart=on-failure\n"
+                        "RestartSec=2\n"
+                        "KillMode=process\n\n"
+                        "[Install]\n"
+                        "WantedBy=graphical-session.target\n",
+                        encoding="utf-8",
+                    )
                 subprocess.run(
                     ["systemctl", "--user", "import-environment", "WAYLAND_DISPLAY", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"],
                     capture_output=True,
@@ -378,8 +403,7 @@ def activate_sidebar_now(simulate: bool = False) -> bool:
     if send_ipc_command("show", sock_path):
         return True
 
-    pyw = _resolve_python_windowless()
-    cmd = [str(pyw), "-m", "tunedeck_gui.sidebar_main", "--daemon"]
+    cmd = [*windowless_command("tunedeck-sidebar", "tunedeck_gui.sidebar_main"), "--daemon"]
     if simulate:
         cmd.append("--sim")
 

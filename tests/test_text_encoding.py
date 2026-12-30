@@ -61,6 +61,7 @@ def test_windows_setup_reads_a_desktop_path_with_accents(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout=str(desktop).encode("utf-8").decode(kwargs["encoding"]))
 
     monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(setup_cmd, "detect_install_method", lambda: ("pip", None))
     monkeypatch.setattr(setup_cmd, "generate_windows_ico", lambda png, ico: False)
     monkeypatch.setattr(setup_cmd.subprocess, "run", fake_run)
     monkeypatch.setattr(setup_cmd, "_create_windows_shortcut", lambda path, *a: shortcuts.append(path))

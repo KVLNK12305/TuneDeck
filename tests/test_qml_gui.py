@@ -971,3 +971,17 @@ def test_status_file_is_removed_on_quit(make_ui, monkeypatch):
     assert path.exists()
     ui.close()
     assert not path.exists()
+
+
+@pytest.mark.parametrize("method, label", [("git", "Install"), ("windows_installer", "Open download page"), ("pacman", "")])
+def test_update_dialog_only_offers_what_it_can_do(make_ui, method, label):
+    from jblpc.updater import UpdateStatus
+
+    ui = make_ui()
+    ui.open_studio("sound")
+    ui.backend._on_update_checked(UpdateStatus(True, True, method, "0.5.0", message="New version"))
+    settle()
+    button = items(ui.studio, "updateActionButton")[0]
+    assert button.property("text") == label
+    assert button.isVisible() == bool(label)
+    assert ui.qml_warnings == []

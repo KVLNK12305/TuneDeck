@@ -208,3 +208,46 @@ def test_failed_install_rolls_back(checkout, monkeypatch):
     res = updater.run_update(restart_daemon=False)
     assert not res.ok and "Rolled back" in res.message
     assert (user / "app.py").read_text() == "v1"
+
+
+@pytest.mark.parametrize("method", ["pacman", "windows_installer"])
+def test_packaged_installs_follow_releases_and_are_never_changed(monkeypatch, method):
+    release = {"tag_name": "v0.10.0", "assets": [{"name": "TuneDeck-Setup-0.10.0.exe"}]}
+    opened = []
+    monkeypatch.setattr(updater, "detect_install_method", lambda: (method, None))
+    monkeypatch.setattr(updater, "_package_version", lambda: "0.9.0")
+    monkeypatch.setattr(updater, "_fetch_latest_release", lambda timeout=5.0: release)
+    monkeypatch.setattr(updater.webbrowser, "open", opened.append)
+    monkeypatch.setattr(updater, "_stop_running_daemon", lambda: pytest.fail("must leave the deck running"))
+    monkeypatch.setattr(updater.subprocess, "run", lambda *a, **k: pytest.fail("must not install anything"))
+
+    status = updater.check_for_updates()
+    assert status.available and "0.10.0" in status.message
+    assert updater.PACKAGED_UPDATE_HINTS[method] in status.message
+    assert opened == []  # checking alone never opens a browser
+
+    res = updater.run_update()
+    assert res.ok and not res.updated
+    assert opened == ([updater.RELEASES_URL] if method == "windows_installer" else [])
+
+    release["tag_name"] = "v0.9.0"
+    assert not updater.check_for_updates().available
+
+
+def test_windows_update_waits_for_the_setup_file(monkeypatch):
+    monkeypatch.setattr(updater, "detect_install_method", lambda: ("windows_installer", None))
+    monkeypatch.setattr(updater, "_package_version", lambda: "0.9.0")
+    monkeypatch.setattr(updater, "_fetch_latest_release", lambda timeout=5.0: {"tag_name": "v0.10.0", "assets": []})
+    assert not updater.check_for_updates().available
+
+
+def test_detect_packaged_installs(monkeypatch):
+    class Dist:
+        def read_text(self, name):
+            return "pacman\n" if name == "INSTALLER" else None
+
+    monkeypatch.setattr(updater, "_find_git_root", lambda: None)
+    monkeypatch.setattr(updater.importlib.metadata, "distribution", lambda name: Dist())
+    assert updater.detect_install_method() == ("pacman", None)
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    assert updater.detect_install_method() == ("windows_installer", None)
