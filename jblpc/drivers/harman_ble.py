@@ -1,5 +1,5 @@
 """
-Driver for JBL headsets controlled over Bluetooth LE (most models since 2021).
+Driver for JBL headsets (and the Go 4 speaker) controlled over Bluetooth LE (most models since 2021).
 
 Harman's own protocol, on a vendor GATT service. Two generations share that
 service and differ in framing (H = host to headset):
@@ -10,7 +10,7 @@ service and differ in framing (H = host to headset):
 
 connect() asks in both framings, the catalog's guess first, and keeps the one
 that answers. Commands come from Bluetooth captures: Tune 255NC (issue #2),
-Live 770NC and Tune 780NC. See docs/research/jbl_protocol_families.md.
+Live 770NC and Tune 780NC, and a Go 4 for the battery-only speaker query. See docs/research/jbl_protocol_families.md.
 """
 
 import asyncio
@@ -22,7 +22,7 @@ from collections import deque
 from typing import Optional
 
 from .base import BaseDeviceDriver, DriverCapability, DriverEvent
-from ..models import SUPPORTED_MODELS, ProtocolFamily, match_device_profile
+from ..models import SUPPORTED_MODELS, DeviceCategory, ProtocolFamily, match_device_profile
 from ..protocol import EQ_UNAVAILABLE, MODE_NAMES, EQPreset, NoiseMode, find_jbl_devices, normalize_mac
 
 SERVICE_UUID = "65786365-6c70-6f69-6e74-2e636f6d0000"
@@ -37,6 +37,13 @@ _MODE_KEYS = {NoiseMode.ANC: 1, NoiseMode.AMBIENT_AWARE: 2, NoiseMode.TALKTHRU: 
 _V4_MODE_TAG = 0x17
 _V4_BATTERY_TAGS = (0x0D, 0x0E)  # left (or the only one), right
 _V4_HOST_TYPE_TAG = 0x2F
+
+# Speakers answer this with one AA 12 frame per setting: 00 | token | value.
+_SPEAKER_INFO = bytes.fromhex("aa1100")
+_SPEAKER_BATTERY_TOKEN = 0x44
+_HARMAN_COMPANY_ID = 0x0057
+# Product IDs that open Harman's advertisement; some speakers broadcast no name.
+_SPEAKER_PIDS = {"go_4": b"\xe4\x20"}
 
 _SCAN_TIMEOUT = 12.0
 _REPLY_TIMEOUT = 2.0
@@ -88,6 +95,8 @@ def parse_report(data: bytes) -> dict:
                 active = {body[i]: bool(body[i + 1]) for i in (1, 3, 5)}
             elif command == 0x25 and len(body) >= 5 and body[0] == 0x01:
                 levels = [body[3], body[4]]
+            elif command == 0x12 and len(body) == 3 and body[1] == _SPEAKER_BATTERY_TOKEN:
+                levels = [body[2]]
     elif data[1:2] == b"\xdd" and len(data) >= 10:
         command, _count, _index, size = struct.unpack_from("<HBBH", data, 2)
         body = data[8:8 + size]
@@ -146,7 +155,13 @@ class HarmanBleDriver(BaseDeviceDriver):
         self._borrowed = False  # the LE link was already up when we attached
 
     @property
+    def _is_speaker(self) -> bool:
+        return self.profile is not None and self.profile.category is DeviceCategory.SPEAKER
+
+    @property
     def capabilities(self) -> DriverCapability:
+        if self._is_speaker:
+            return DriverCapability.NONE
         return DriverCapability.NOISE_ANC | DriverCapability.NOISE_AMBIENT | DriverCapability.NOISE_TALKTHRU
 
     @property
@@ -271,6 +286,13 @@ class HarmanBleDriver(BaseDeviceDriver):
         def matches(other: Optional[str]) -> bool:
             return is_same_headset(name, other or "")
 
+        pid = _SPEAKER_PIDS.get(self.profile.model_id) if self.profile else None
+
+        def advertised(device, adv) -> bool:
+            if matches(adv.local_name or device.name):
+                return True
+            return pid is not None and adv.manufacturer_data.get(_HARMAN_COMPANY_ID, b"")[:2] == pid
+
         try:  # a device that is already connected no longer advertises
             adapter = await BleakAdapter.get()
             for device in await adapter.get_connected_devices([SERVICE_UUID]):
@@ -279,15 +301,15 @@ class HarmanBleDriver(BaseDeviceDriver):
                     return device
         except Exception:
             pass  # optional: the scan below reports real adapter problems
-        return await BleakScanner.find_device_by_filter(
-            lambda device, adv: matches(adv.local_name or device.name), timeout=_SCAN_TIMEOUT
-        )
+        return await BleakScanner.find_device_by_filter(advertised, timeout=_SCAN_TIMEOUT)
 
     def _detect_family(self) -> bool:
         hinted = self.profile.protocol_family if self.profile else AA
-        for family in (V4, AA) if hinted is V4 else (AA, V4):
+        # Speakers only get the read-only query seen on one, never the headset frames.
+        families = (AA,) if self._is_speaker else (V4, AA) if hinted is V4 else (AA, V4)
+        for family in families:
             before = self._reports
-            for frame in status_queries(family):
+            for frame in [_SPEAKER_INFO] if self._is_speaker else status_queries(family):
                 self._write(frame)
             with self._changed:
                 if self._changed.wait_for(lambda: self._reports > before, _REPLY_TIMEOUT):
@@ -339,6 +361,14 @@ class HarmanBleDriver(BaseDeviceDriver):
 
     def get_battery(self) -> Optional[int]:
         """Last level the headset reported (the lower bud on earbuds)."""
+        if self._is_speaker:
+            # Speakers only answer when asked; the reply is picked up as an event.
+            with self._command_lock:
+                try:
+                    if self.connected:
+                        self._write(_SPEAKER_INFO)
+                except Exception:
+                    pass  # keep the last level; a lost link shows in `connected`
         return self._battery if self.connected else None
 
     def poll_events(self) -> list[DriverEvent]:

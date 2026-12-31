@@ -1,6 +1,6 @@
 # Which JBL headset uses which control protocol
 
-> **Researched**: 2026-12-27. **Scope**: headphones and earbuds, not speakers.
+> **Researched**: 2026-12-27. **Scope**: headphones and earbuds, plus one speaker (Go 4, added 2026-12-31).
 
 JBL headsets do not share one control protocol. Audio, calls and volume are
 standard Bluetooth on all of them, but noise control and settings use one of
@@ -97,6 +97,18 @@ So a wrong entry above costs time when connecting, not control.
 | Read mode | `aa 91 01 11` | `00dd 0100 …` with tags `18 19 1a` |
 | Read battery | `aa 25 01 00` | `00dd 0100 …` with tags `0d 0e` |
 
+### The Go 4 speaker
+
+It has the same GATT service and "AA" framing, but only reports when asked.
+`aa 11 00` returns one frame per setting, `aa 12 | length | 00 | token | value`.
+TuneDeck reads token `44`, the battery: `aa 12 03 00 44 4b` is 75 %. Nothing
+else is sent to it, not even the headset queries.
+
+Some units advertise without a name, so it is also matched by Harman's company
+ID `0x0057` followed by product ID `20e4` (`e4 20` on air). Its own EQ is not
+used: one owner got a custom EQ working, another reports that it breaks after
+switching to Custom.
+
 ### Practical limits
 
 - A headset accepts one control connection. Close the JBL app on the phone.
@@ -125,6 +137,7 @@ Hardware tests and captures:
 - Wave Buds 2: [jbl-control](https://github.com/AhmadRun/jbl-control)
 - Tune Buds 2: [JBL-Headphones](https://github.com/gijogadds/JBL-Headphones)
 - Tune Flex 2: [JblTray](https://github.com/emperorbug46/JblTray)
+- Go 4: owners' traffic logs in JBLControl issues [22](https://github.com/ffrafat/JBLControl/issues/22) and [37](https://github.com/ffrafat/JBLControl/issues/37); the same query on a [Charge 5](https://github.com/hudsonbrendon/jbl-charge5/blob/main/docs/PROTOCOL.md)
 - Tune 780NC: [JBLProtocol4](https://github.com/NeoHBz/JBLProtocol4)
 
 Catalogs compared for the remaining models: jblcli, JBL-Headphones, JBLProtocol4

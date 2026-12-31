@@ -6,6 +6,7 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ## [Unreleased]
 
+- JBL Go 4 speaker: battery level over Bluetooth LE, plus the computer-side equalizer on Linux. Built from published captures and not yet confirmed on a real one; testers welcome (#6).
 - Arch Linux: install by building the package from this repository. It is not on the AUR yet because new AUR accounts are paused (#4).
 
 ## [0.5.1] Windows Setup File, Arch Package & Demo Mode - 2026-12-31

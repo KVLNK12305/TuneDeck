@@ -61,7 +61,8 @@ Tested on real hardware: Tune 770NC on Linux (maintainer), and Tune 255NC on Lin
 | Other brands | Linux: battery, volume and equalizer. Noise control is specific to each brand: JBL, plus the OnePlus Nord Buds 3. |
 | Remote power-off | Experimental. Opcode unverified. Needs `TUNEDECK_EXPERIMENTAL=1`. |
 | TWS left/right/case battery, firmware | Read over Google Fast Pair, only when the headset does not answer the control protocol. Not yet confirmed on hardware. |
-| Speakers / PartyBox | Different protocol, not implemented. Demo only. |
+| JBL Go 4 speaker | Battery level over Bluetooth LE, and the computer-side equalizer on Linux. Built from published captures, not yet confirmed with TuneDeck on a real one (#6). The speaker's own EQ is not supported. |
+| Other speakers / PartyBox | Not implemented. Demo only. |
 
 | OS | Hardware control |
 |---|---|
@@ -235,7 +236,7 @@ tunedeck cli eq 5 4 3 2 1 0 -1 -2 -3 -4   # gains in dB, -12 to +12
 
 ## Model profiles
 
-The catalog has 62 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. JBL headsets use several different control protocols; [this page](docs/research/jbl_protocol_families.md) lists which model uses which. TuneDeck starts from that list and then checks what the headset answers. Portable speakers and PartyBox models are simulator-only. Run `tunedeck cli models` for the full list.
+The catalog has 63 JBL models. Profiles decide which controls the UI shows and are built from public product specs, **not tested per model**. JBL headsets use several different control protocols; [this page](docs/research/jbl_protocol_families.md) lists which model uses which. TuneDeck starts from that list and then checks what the headset answers. Portable speakers other than the Go 4, and PartyBox models, are demo only. Run `tunedeck cli models` for the full list.
 
 If you own a JBL headset and try this, please open an issue with your model and what worked. `tunedeck cli diagnose` output helps.
 

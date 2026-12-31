@@ -158,6 +158,8 @@ class TestProfileInvariants:
                 ProtocolFamily.AIROHA_RACE, *HARMAN_BLE_FAMILIES, ProtocolFamily.GENERIC_BT
             )
             assert profile.is_hardware_supported == (profile.protocol_family is not ProtocolFamily.GENERIC_BT)
+        elif profile.model_id == "go_4":  # the only speaker with a confirmed protocol
+            assert profile.protocol_family is ProtocolFamily.HARMAN_BLE
         else:
             assert profile.protocol_family in (ProtocolFamily.JBL_PORTABLE, ProtocolFamily.PARTYBOX)
             assert not profile.is_hardware_supported
@@ -352,7 +354,7 @@ class TestNameResolutionEdgeCases:
 
     @pytest.mark.parametrize(
         "name",
-        ["JBL GO 3", "JBL Go 4", "JBL Clip 5", "JBL Flip 7", "JBL Charge 6", "JBL Xtreme 3", "JBL PartyBox 710", "JBL Pulse 4"],
+        ["JBL GO 3", "JBL Clip 5", "JBL Flip 7", "JBL Charge 6", "JBL Xtreme 3", "JBL PartyBox 710", "JBL Pulse 4"],
     )
     def test_unknown_speakers_get_generic_speaker(self, name):
         assert match_device_profile(name) is GENERIC_SPEAKER

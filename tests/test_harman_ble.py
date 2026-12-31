@@ -56,6 +56,9 @@ def test_status_queries_only_read():
     ("00dd030001001100000018000100ff190001007f1a0001007f", {"mode": NoiseMode.ANC}),
     ("00dd0300010011000000180001007f190001007f1a0001007f", {"mode": NoiseMode.OFF}),
     ("00dd01000100070000000d00010030", {"battery": 48}),
+    ("aa120300444b", {"battery": 75}),  # Go 4 speaker
+    ("aa12030043 44", {}),  # its colour, not its battery
+    ("aa1204004a4464", {}),
     # Acknowledgements, our own echoes, and damaged frames say nothing.
     ("00dd0200010002000000", {}),
     ("aa910710010102000300", {}),
@@ -271,3 +274,58 @@ def test_poll_reports_a_lost_link(connect):
     headset.is_connected = False
     ctrl.poll()
     assert not ctrl.state.connected and "lost" in ctrl.last_error
+
+
+class FakeSpeaker(FakeHeadset):
+    """A Go 4: the reply is from a published capture (JBLControl issue 37)."""
+
+    level = 0x4B
+
+    async def write_gatt_char(self, uuid, frame, response):
+        self.sent.append(frame)
+        if frame == h("aa1100"):
+            for reply in ("aa12040042 20e4", "aa12030043 03", f"aa12030044 {self.level:02x}", "aa12030047 01"):
+                self.on_data(None, h(reply))
+
+
+def test_go_4_reads_its_battery_and_is_never_sent_anything_else(connect):
+    speaker = FakeSpeaker(AA)
+    ctrl, ok = connect(speaker, "go_4")
+    assert ok, ctrl.last_error
+    assert ctrl.connected and ctrl.state.battery_level == 75
+    speaker.level = 0x46  # a speaker does not announce changes: it has to be asked
+    ctrl.poll_battery()
+    ctrl.poll_battery()
+    assert ctrl.state.battery_level == 70
+    assert ctrl.set_noise_mode(NoiseMode.ANC) is False
+    assert set(speaker.sent) == {h("aa1100")}
+
+
+def test_a_silent_go_4_gets_no_headset_frames(connect):
+    speaker = FakeSpeaker(V4)
+    with patch.object(hb, "parse_report", return_value={}):
+        ctrl, ok = connect(speaker, "go_4")
+    assert not ok
+    assert set(speaker.sent) == {h("aa1100")}
+
+
+@pytest.mark.parametrize("name, data, found", [
+    ("JBL Go 4 von Mathias", {}, True),
+    (None, {0x57: h("e42003345164949e0900")}, True),  # some broadcast no name
+    (None, {0x57: h("0721")}, False),
+    ("JBL Tune 255NC", {}, False),
+])
+def test_go_4_is_found_by_name_or_product_id(monkeypatch, name, data, found):
+    import bleak
+
+    from jblpc.models import get_profile_by_id
+
+    async def scan(matches, timeout):
+        device = SimpleNamespace(name=name)
+        return device if matches(device, SimpleNamespace(local_name=name, manufacturer_data=data)) else None
+
+    monkeypatch.undo()  # conftest keeps _find off the radio; only the scan is faked here
+    monkeypatch.setattr(bleak.BleakAdapter, "get", AsyncMock(side_effect=OSError))
+    monkeypatch.setattr(bleak.BleakScanner, "find_device_by_filter", scan)
+    link = hb.HarmanBleDriver(ADDR, profile=get_profile_by_id("go_4"))
+    assert (asyncio.run(link._find("JBL Go 4")) is not None) is found

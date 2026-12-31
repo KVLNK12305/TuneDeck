@@ -472,7 +472,7 @@ class HeadsetController:
             self.last_error = (
                 f"Hardware control for {self.state.profile.display_name} "
                 f"({self.state.profile.protocol_family.value}) is not implemented; "
-                f"only headphones and earbuds are supported. Use --sim to explore the UI."
+                f"only headphones, earbuds and the Go 4 speaker are supported. Use --sim to explore the UI."
             )
             self._add_log(f"✗ {self.last_error}")
             return False

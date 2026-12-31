@@ -758,6 +758,8 @@ SUPPORTED_MODELS += [
     _variant("live_beam_3", "live_beam_4", "Live Beam 4", ProtocolFamily.HARMAN_BLE_V4),
     _variant("live_buds_3", "live_buds_4", "Live Buds 4", ProtocolFamily.HARMAN_BLE_V4),
     _variant("live_flex_3", "live_flex_4", "Live Flex 4", ProtocolFamily.HARMAN_BLE_V4),
+    _variant("flip_6", "go_4", "Go 4", ProtocolFamily.HARMAN_BLE,
+             has_partyboost=False, has_auracast=True, has_power_off_command=False),
 ]
 
 # ─── Fallback Profiles for Unrecognized Models ──────────────────────────────
