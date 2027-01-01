@@ -263,3 +263,55 @@ def test_preamp_covers_the_whole_curve():
 
 def test_renamed_jbl_is_still_a_jbl():
     assert profile_for_device({"name": "My Cans"}).protocol_family is ProtocolFamily.AIROHA_RACE
+
+
+def test_windows_lists_connected_headsets_of_any_brand(monkeypatch):
+    import ctypes
+
+    from jblpc import protocol
+    from jblpc.platform import windows_bt as wb
+
+    assert ctypes.sizeof(wb._BT_DEVICE_INFO) == 560 and ctypes.sizeof(wb._BT_SEARCH_PARAMS) == 40  # 64-bit Windows
+    paired = [  # name, address, class of device, connected
+        ("OnePlus Nord Buds 3", 0xA1B2C3D4E5F6, 0x240404, 1),
+        ("Écouteurs d'été", 0x0000C3D4E5F7, 0x240418, 1),
+        ("Old Headphones", 0xA1B2C3D4E5F8, 0x240418, 0),
+        ("Phone", 0xA1B2C3D4E5F9, 0x5A020C, 1),
+        ("JBL TUNE770NC", 0xA1B2C3D4E5FA, 0x240404, 0),
+    ]
+
+    class Api:
+        def fill(self, ref):
+            if not self.left:
+                return 0
+            info, (name, info.Address, info.ulClassofDevice, info.fConnected) = ref._obj, self.left.pop(0)
+            raw = name.encode("utf-16-le").ljust(496, b"\0")
+            ctypes.memmove(info.szName, raw, 496)
+            return 1
+
+        def BluetoothFindFirstDevice(self, _params, ref):  # noqa: N802
+            self.left = list(paired)
+            return self.fill(ref)
+
+        def BluetoothFindNextDevice(self, _handle, ref):  # noqa: N802
+            return self.fill(ref)
+
+        def BluetoothFindDeviceClose(self, _handle):  # noqa: N802
+            pass
+
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(wb, "_load_bluetooth_apis", Api)
+    # Windows calls a paired JBL "OK" even while it is switched off.
+    jbl = {"address": "A1:B2:C3:D4:E5:FA", "name": "JBL TUNE770NC", "connected": True}
+    monkeypatch.setattr(protocol, "find_windows_jbl_devices", lambda: [dict(jbl)])
+
+    found = protocol.find_jbl_devices()
+    assert [(d["name"], d["connected"], d.get("other_brand", False)) for d in found] == [
+        ("JBL TUNE770NC", False, False),
+        ("OnePlus Nord Buds 3", True, True),
+        ("Écouteurs d'été", True, True),
+    ]
+    assert found[2]["address"] == "00:00:C3:D4:E5:F7"
+    assert protocol.get_active_jbl_device()["name"] == "OnePlus Nord Buds 3"
+    assert protocol.check_device_connected("A1:B2:C3:D4:E5:F6") is True
+    assert protocol.check_device_connected("A1:B2:C3:D4:E5:F8") is False

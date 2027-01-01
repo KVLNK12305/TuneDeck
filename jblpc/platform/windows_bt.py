@@ -57,6 +57,76 @@ class _BT_FIND_RADIO_PARAMS(ctypes.Structure):
     _fields_ = [("dwSize", ctypes.c_uint32)]
 
 
+class _BT_SEARCH_PARAMS(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("fReturnAuthenticated", ctypes.c_int32),
+        ("fReturnRemembered", ctypes.c_int32),
+        ("fReturnUnknown", ctypes.c_int32),
+        ("fReturnConnected", ctypes.c_int32),
+        ("fIssueInquiry", ctypes.c_int32),
+        ("cTimeoutMultiplier", ctypes.c_ubyte),
+        ("hRadio", ctypes.c_void_p),
+    ]
+
+
+class _BT_DEVICE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("Address", ctypes.c_uint64),
+        ("ulClassofDevice", ctypes.c_uint32),
+        ("fConnected", ctypes.c_int32),
+        ("fRemembered", ctypes.c_int32),
+        ("fAuthenticated", ctypes.c_int32),
+        ("stLastSeen", ctypes.c_uint16 * 8),
+        ("stLastUsed", ctypes.c_uint16 * 8),
+        ("szName", ctypes.c_uint16 * 248),  # UTF-16
+    ]
+
+
+def _load_bluetooth_apis():
+    bth = ctypes.WinDLL("BluetoothAPIs.dll")
+    info = ctypes.POINTER(_BT_DEVICE_INFO)
+    bth.BluetoothFindFirstDevice.restype = ctypes.c_void_p
+    bth.BluetoothFindFirstDevice.argtypes = [ctypes.POINTER(_BT_SEARCH_PARAMS), info]
+    bth.BluetoothFindNextDevice.restype = ctypes.c_int32
+    bth.BluetoothFindNextDevice.argtypes = [ctypes.c_void_p, info]
+    bth.BluetoothFindDeviceClose.argtypes = [ctypes.c_void_p]
+    return bth
+
+
+def paired_devices_win32() -> dict[str, dict]:
+    """Paired classic Bluetooth devices by address: name, connected, and whether it is a headset.
+
+    The PnP status used elsewhere can stay "OK" for a paired device that is switched off.
+    """
+    out: dict[str, dict] = {}
+    if not sys.platform.startswith("win"):
+        return out
+    try:
+        bth = _load_bluetooth_apis()
+        params = _BT_SEARCH_PARAMS(
+            dwSize=ctypes.sizeof(_BT_SEARCH_PARAMS), fReturnAuthenticated=1, fReturnRemembered=1, fReturnConnected=1
+        )
+        info = _BT_DEVICE_INFO(dwSize=ctypes.sizeof(_BT_DEVICE_INFO))
+        handle = bth.BluetoothFindFirstDevice(ctypes.byref(params), ctypes.byref(info))
+        more = bool(handle)
+        while more:
+            address = ":".join(f"{b:02X}" for b in info.Address.to_bytes(8, "big")[2:])
+            major, minor = info.ulClassofDevice >> 8 & 0x1F, info.ulClassofDevice >> 2 & 0x3F
+            out[address] = {
+                "name": bytes(info.szName).decode("utf-16-le", errors="replace").split("\0")[0].strip(),
+                "connected": bool(info.fConnected),
+                "headset": major == 4 and minor in (1, 2, 6),  # headset, hands-free, headphones
+            }
+            more = bool(bth.BluetoothFindNextDevice(handle, ctypes.byref(info)))
+        if handle:
+            bth.BluetoothFindDeviceClose(handle)
+    except Exception:
+        pass  # callers fall back to the PnP status
+    return out
+
+
 def _load_win_libs():
     from ctypes import wintypes
 
@@ -242,6 +312,9 @@ def check_device_connected_win32(address: str) -> Optional[bool]:
     if not sys.platform.startswith("win") or not address:
         return None
     clean_addr = address.replace(":", "").replace("-", "").upper()
+    known = paired_devices_win32().get(":".join(clean_addr[i:i + 2] for i in range(0, 12, 2)))
+    if known is not None:
+        return known["connected"]
     try:
         found = False
         for _setupapi, _hdev, _di, _name, inst_id, is_ok in _iter_bt_pnp_nodes(present_only=False):

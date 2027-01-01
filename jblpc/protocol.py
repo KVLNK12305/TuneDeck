@@ -826,11 +826,22 @@ def check_bluetooth_adapter_powered():
 def find_jbl_devices() -> list[dict]:
     """Discover paired and connected JBL devices across platforms.
 
-    On Linux, connected headsets of other brands follow, marked "other_brand":
+    On Linux and Windows, connected headsets of other brands follow, marked "other_brand":
     they must never be sent a JBL command.
     """
     if sys.platform == "win32":
-        return find_windows_jbl_devices()
+        from .platform.windows_bt import paired_devices_win32
+        found, paired = find_windows_jbl_devices(), paired_devices_win32()
+        for dev in found:
+            dev["connected"] = paired.get(dev["address"], dev)["connected"]
+        found.sort(key=lambda d: (not d["connected"], d["name"]))
+        jbl = {d["address"] for d in found}
+        others = [
+            {"address": address, "name": d["name"] or address, "connected": True, "other_brand": True}
+            for address, d in paired.items()
+            if d["headset"] and d["connected"] and address not in jbl and not is_jbl_device_name(d["name"])
+        ]
+        return found + sorted(others, key=lambda d: d["name"])
     elif sys.platform == "darwin":
         return find_macos_jbl_devices()
 
