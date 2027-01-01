@@ -70,6 +70,7 @@ class GuiControllerBridge(QObject):
         # Single-worker FIFO executor ensures poll ticks, connect/disconnect, and user
         # commands never touch the RFCOMM socket or frame buffer concurrently.
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tunedeck-ctrl")
+        self._pending_bands: dict[int, int] = {}  # slider moves the worker has not applied yet
         self._shutting_down = False
         self._poll_in_flight = False
         self._hotplug_in_flight = False
@@ -333,12 +334,19 @@ class GuiControllerBridge(QObject):
         self._spawn(_worker)
 
     def set_eq_band(self, band_idx: int, gain_db: int):
-        """Adjust a specific EQ band gain."""
+        """Adjust a specific EQ band gain; moves made while one is being applied are merged."""
+        with self._lock:
+            self._pending_bands[band_idx] = max(-12, min(12, gain_db))
+
         def _worker():
+            with self._lock:
+                pending, self._pending_bands = self._pending_bands, {}
             try:
                 bands = list(self.controller.state.eq_bands)
-                if 0 <= band_idx < len(bands):
-                    bands[band_idx] = max(-12, min(12, gain_db))
+                pending = {i: gain for i, gain in pending.items() if 0 <= i < len(bands)}
+                if pending:
+                    for i, gain in pending.items():
+                        bands[i] = gain
                     ok = self.controller.set_eq_bands(bands)
                     if not ok:
                         if self.controller.last_error:

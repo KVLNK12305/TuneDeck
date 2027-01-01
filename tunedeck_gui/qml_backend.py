@@ -31,9 +31,8 @@ from typing import Any, Callable, Optional
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 from jblpc.controller import (
-    PRESET_CURVES,
-    PRESET_CYCLE,
     HeadsetState,
+    eq_presets,
     experimental_commands_enabled,
     supported_noise_modes,
 )
@@ -268,11 +267,11 @@ class DeckBackend(QObject):
             "builtinPresets": [
                 {
                     "name": EQ_PRESET_NAMES[pre],
-                    "bands": PRESET_CURVES[n_bands][pre],
-                    "headroom": float(calculate_preamp_headroom(PRESET_CURVES[n_bands][pre])),
+                    "bands": curve,
+                    "headroom": float(calculate_preamp_headroom(curve)),
                 }
-                for pre in PRESET_CYCLE
-            ] if n_bands in PRESET_CURVES else [],
+                for pre, curve in eq_presets(p).items()
+            ],
         }
 
     # QML reads these through backend.<name>; all change together on stateChanged.
@@ -309,8 +308,9 @@ class DeckBackend(QObject):
     del _dp
 
     simulate = Property(bool, lambda self: bool(self.bridge.simulate), notify=stateChanged)
+    eqOnDevice = Property(bool, lambda self: self.bridge.controller.eq_on_device, notify=stateChanged)
     # Why the EQ can't be heard on this system; empty when it can (or in the simulator).
-    eqNote = Property(str, lambda self: "" if self.bridge.simulate else unavailable_reason() or "", notify=stateChanged)
+    eqNote = Property(str, lambda self: "" if self.bridge.simulate or self.eqOnDevice else unavailable_reason() or "", notify=stateChanged)
     connectionMessage = Property(str, lambda self: self._connection_message, notify=stateChanged)
     experimental = Property(bool, lambda self: experimental_commands_enabled(), constant=True)
 
@@ -684,10 +684,11 @@ class DeckBackend(QObject):
     @Slot(str)
     def applyBuiltinPreset(self, name: str) -> None:
         for preset, label in EQ_PRESET_NAMES.items():
-            if label == name and preset in PRESET_CYCLE:
+            curve = eq_presets(self.bridge.current_state.profile).get(preset)
+            if label == name and curve is not None:
                 self._active_preset_id = None
                 self.bridge.set_eq_preset(preset)
-                self._run_hook("on_eq_change", {"preset": label, "bands": PRESET_CURVES.get(len(self._dev["eqBands"]), {}).get(preset, [])})
+                self._run_hook("on_eq_change", {"preset": label, "bands": curve})
                 return
 
     @Slot(str)
@@ -717,7 +718,7 @@ class DeckBackend(QObject):
             i = ids.index(self._active_preset_id) if self._active_preset_id in ids else -1
             self.applyLuaPreset(ids[(i + 1) % len(ids)])
         elif self._dev["supportsEq"]:
-            names = [EQ_PRESET_NAMES[p] for p in PRESET_CYCLE]
+            names = [p["name"] for p in self._dev["builtinPresets"]]
             cur = self._dev["eqPreset"]
             self.applyBuiltinPreset(names[(names.index(cur) + 1) % len(names)] if cur in names else names[0])
 

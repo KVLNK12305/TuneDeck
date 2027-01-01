@@ -50,6 +50,7 @@ from .models import (
     DeviceProfile,
     DeviceCategory,
     BatteryScheme,
+    FREQS_SPEAKER_5_BAND,
     HARMAN_BLE_FAMILIES,
     ProtocolFamily,
     profile_for_device,
@@ -64,7 +65,7 @@ from .exceptions import (
     UnsupportedCommandError,
 )
 from .health import BatteryHealthTracker
-from .drivers import get_driver_for_profile, BaseDeviceDriver, HarmanBleDriver
+from .drivers import get_driver_for_profile, BaseDeviceDriver, DriverCapability, HarmanBleDriver
 from .dsp import calculate_preamp_headroom
 
 
@@ -79,6 +80,7 @@ EXPERIMENTAL_HINT = (
 )
 
 EQ_GAIN_LIMIT_DB = 12
+SPEAKER_EQ_LIMIT_DB = 6  # what a speaker's own equalizer accepts
 BRAND_LINK_RETRY_S = 60  # between tries to reopen another brand's status link
 
 # Preset curves per band layout (dB per band, low to high). Keyed by band
@@ -107,8 +109,23 @@ PRESET_CURVES: dict[int, dict[EQPreset, list[int]]] = {
     },
 }
 
-# Order used by cycle_eq_preset (CUSTOM is reachable only by editing bands).
-PRESET_CYCLE = [EQPreset.FLAT, EQPreset.JAZZ, EQPreset.VOCAL, EQPreset.BASS, EQPreset.CLUB]
+# For FREQS_SPEAKER_5_BAND. Chill, Vocal and Energetic follow the Go 4's built-in ones.
+SPEAKER_CURVES: dict[EQPreset, list[int]] = {
+    EQPreset.FLAT:      [0, 0, 0, 0, 0],
+    EQPreset.JAZZ:      [3, 0, -1, 1, 3],
+    EQPreset.VOCAL:     [-2, 5, 4, 1, -2],
+    EQPreset.BASS:      [5, 0, 0, 0, 0],
+    EQPreset.CLUB:      [3, -1, 0, 2, 3],
+    EQPreset.CHILL:     [-2, -1, -2, -2, -4],
+    EQPreset.ENERGETIC: [0, 1, 3, 2, 3],
+}
+
+
+def eq_presets(profile: DeviceProfile) -> dict[EQPreset, list[int]]:
+    """The presets a model offers, in cycle order, with their curves."""
+    if profile.eq_band_frequencies == FREQS_SPEAKER_5_BAND:
+        return SPEAKER_CURVES
+    return PRESET_CURVES.get(len(profile.eq_band_frequencies), {})
 
 
 def clamp_gain(value) -> int:
@@ -363,14 +380,24 @@ class HeadsetController:
     def connect(self) -> bool:
         """Connect to the device, and make it sound like the EQ curve on screen."""
         ok = self._connect()
-        if ok and not self._simulate and self._run_eq and self.state.profile.supports_eq:
+        if ok and not self._simulate and self._run_eq and self.state.profile.supports_eq and not self.eq_on_device:
             error = self._apply_eq(self.state.eq_bands) if any(self.state.eq_bands) else None
             if error:
                 self._add_log(f"⚠ {error}")
         return ok
 
-    def _apply_eq(self, bands: list[int]) -> Optional[str]:
-        """Equalize this headset's sound on the computer. Returns None on success, else the reason."""
+    @property
+    def eq_on_device(self) -> bool:
+        """Whether the equalizer runs, and is stored, on the connected speaker itself."""
+        return self._ble is not None and DriverCapability.EQ in self._ble.capabilities
+
+    def _apply_eq(self, bands: list[int], preset: EQPreset = EQPreset.CUSTOM) -> Optional[str]:
+        """Equalize on the speaker if it can, else on the computer. Returns None on success, else the reason."""
+        if self.eq_on_device:
+            # A speaker without that preset built in gets the same curve as custom levels.
+            if self._ble.set_eq_preset(preset) or self._ble.set_eq_bands(bands):
+                return None
+            return self._ble.last_error
         labels = self.state.profile.eq_band_frequencies
         if self._eq is not None and len(self._eq.freqs) != len(labels):
             self._stop_eq()
@@ -472,7 +499,7 @@ class HeadsetController:
             self.last_error = (
                 f"Hardware control for {self.state.profile.display_name} "
                 f"({self.state.profile.protocol_family.value}) is not implemented; "
-                f"only headphones, earbuds and the Go 4 speaker are supported. Use --sim to explore the UI."
+                f"only headphones, earbuds and the Go 4 and Clip 5 speakers are supported. Use --sim to explore the UI."
             )
             self._add_log(f"✗ {self.last_error}")
             return False
@@ -676,6 +703,10 @@ class HeadsetController:
         self.state.protocol_warning = ""
         self._add_log(f"✓ Connected over {link.family.value}")
         self._apply_driver_events()
+        if self.eq_on_device:  # show what the speaker is set to, not our last curve
+            preset, levels = link.eq
+            self.state.eq_bands = list(eq_presets(self.state.profile).get(preset, levels))
+            self.state.eq_preset = preset if any(self.state.eq_bands) else EQPreset.FLAT
         self._query_battery()
         self._notify()
         return None
@@ -690,6 +721,9 @@ class HeadsetController:
                 changed = True
             elif event.event_type == "battery" and event.data["level"] != self.state.battery_level:
                 self.state.battery_level = event.data["level"]
+                changed = True
+            elif event.event_type == "firmware" and event.data["version"] != self.state.firmware_version:
+                self.state.firmware_version = event.data["version"]
                 changed = True
         return changed
 
@@ -1014,13 +1048,6 @@ class HeadsetController:
 
     # ─── EQ ──────────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _preset_bands_for_profile(profile: DeviceProfile, preset: EQPreset) -> list[int]:
-        """Return default band gains matching a preset for the profile's band count."""
-        num_bands = len(profile.eq_band_frequencies)
-        curve = PRESET_CURVES.get(num_bands, {}).get(preset)
-        return list(curve) if curve else [0] * num_bands
-
     def set_eq_preset(self, preset: EQPreset) -> bool:
         """Set an EQ preset."""
         self.last_error = None
@@ -1032,9 +1059,15 @@ class HeadsetController:
             self._notify()
             return False
 
-        preset_bands = self._preset_bands_for_profile(p, preset)
+        curve = eq_presets(p).get(preset)
+        if curve is None:
+            self.last_error = f"{p.display_name} has no {EQ_PRESET_NAMES.get(preset, preset)} preset."
+            self._add_log(f"✗ {self.last_error}")
+            self._notify()
+            return False
+        preset_bands = list(curve)
 
-        if not self._eq_applied(preset_bands):
+        if not self._eq_applied(preset_bands, preset):
             return False
         self.state.eq_preset = preset
         self.state.eq_bands = preset_bands
@@ -1042,11 +1075,11 @@ class HeadsetController:
         self._notify()
         return True
 
-    def _eq_applied(self, bands: list[int]) -> bool:
+    def _eq_applied(self, bands: list[int], preset: EQPreset = EQPreset.CUSTOM) -> bool:
         """Apply `bands` for real (nothing to do in the simulator); on failure says why."""
         if self._simulate:
             return True
-        self.last_error = self._apply_eq(bands) if self.state.connected else "Device is not connected."
+        self.last_error = self._apply_eq(bands, preset) if self.state.connected else "Device is not connected."
         if self.last_error is None:
             return True
         self._add_log(f"✗ {self.last_error}")
@@ -1054,14 +1087,14 @@ class HeadsetController:
         return False
 
     def cycle_eq_preset(self) -> Optional[EQPreset]:
-        """Cycle through standard EQ presets (Flat -> Jazz -> Vocal -> Bass -> Club)."""
+        """Cycle through the model's EQ presets."""
         p = self.state.profile
         if not p.supports_eq:
             self.last_error = f"Equalizer is not supported on {p.display_name}."
             self._add_log(f"✗ {self.last_error}")
             return None
 
-        cycle = PRESET_CYCLE
+        cycle = list(eq_presets(p))
         current_idx = cycle.index(self.state.eq_preset) if self.state.eq_preset in cycle else -1
         next_preset = cycle[(current_idx + 1) % len(cycle)]
         if self.set_eq_preset(next_preset):
@@ -1090,6 +1123,9 @@ class HeadsetController:
             self.last_error = f"EQ band gains must be numbers (got {bands!r})."
             self._add_log(f"✗ {self.last_error}")
             return False
+
+        if self.eq_on_device:
+            bands = [max(-SPEAKER_EQ_LIMIT_DB, min(SPEAKER_EQ_LIMIT_DB, b)) for b in bands]
 
         if not self._eq_applied(bands):
             return False

@@ -132,7 +132,7 @@ ScrollView {
                 spacing: 8
                 SectionTitle { Layout.fillWidth: true; text: "Equalizer · " + backend.activePresetName }
                 Chip {
-                    visible: backend.supportsEq
+                    visible: backend.supportsEq && !backend.eqOnDevice
                     text: "Trim " + backend.headroomDb.toFixed(1) + " dB"
                     tone: backend.headroomDb < -6 ? "warning" : "accent"
                     ToolTip.visible: trimHover.hovered
@@ -151,7 +151,8 @@ ScrollView {
             Label {
                 Layout.fillWidth: true
                 visible: backend.supportsEq && !backend.simulate
-                text: backend.eqNote || "Applied to sound from this computer while TuneDeck is running."
+                text: backend.eqNote || (backend.eqOnDevice ? "Stored on the speaker, so it applies to everything you play on it. Up to 6 dB per band."
+                                                   : "Applied to sound from this computer while TuneDeck is running.")
                 color: pal.textMuted
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap

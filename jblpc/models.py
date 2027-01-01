@@ -70,6 +70,8 @@ _EQ_BAND_COUNTS = {
 # rejects a profile whose label count disagrees with its eq_type.
 FREQS_5_BAND = ["64Hz", "250Hz", "1kHz", "4kHz", "16kHz"]
 FREQS_3_BAND = ["Bass", "Mid", "Treble"]
+# Centres of a Go 4's own equalizer bands, decoded from its captured presets.
+FREQS_SPEAKER_5_BAND = ["100Hz", "1kHz", "2kHz", "7kHz", "10kHz"]
 SPEAKER_PRESETS = ["Standard", "Bass Boost", "Voice", "Custom"]
 
 
@@ -758,8 +760,10 @@ SUPPORTED_MODELS += [
     _variant("live_beam_3", "live_beam_4", "Live Beam 4", ProtocolFamily.HARMAN_BLE_V4),
     _variant("live_buds_3", "live_buds_4", "Live Buds 4", ProtocolFamily.HARMAN_BLE_V4),
     _variant("live_flex_3", "live_flex_4", "Live Flex 4", ProtocolFamily.HARMAN_BLE_V4),
-    _variant("flip_6", "go_4", "Go 4", ProtocolFamily.HARMAN_BLE,
-             has_partyboost=False, has_auracast=True, has_power_off_command=False),
+    *(_variant("flip_6", mid, name, ProtocolFamily.HARMAN_BLE,
+               eq_type=EQType.PARAMETRIC_5_BAND, eq_band_frequencies=FREQS_SPEAKER_5_BAND,
+               has_partyboost=False, has_auracast=True, has_power_off_command=False)
+      for mid, name in (("go_4", "Go 4"), ("clip_5", "Clip 5"))),
 ]
 
 # ─── Fallback Profiles for Unrecognized Models ──────────────────────────────

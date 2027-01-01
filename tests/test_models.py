@@ -21,7 +21,7 @@ import pytest
 
 from jblpc.controller import (
     PRESET_CURVES,
-    PRESET_CYCLE,
+    eq_presets,
     HeadsetController,
     supported_noise_modes,
 )
@@ -158,7 +158,7 @@ class TestProfileInvariants:
                 ProtocolFamily.AIROHA_RACE, *HARMAN_BLE_FAMILIES, ProtocolFamily.GENERIC_BT
             )
             assert profile.is_hardware_supported == (profile.protocol_family is not ProtocolFamily.GENERIC_BT)
-        elif profile.model_id == "go_4":  # the only speaker with a confirmed protocol
+        elif profile.model_id in ("go_4", "clip_5"):  # the speakers TuneDeck can read
             assert profile.protocol_family is ProtocolFamily.HARMAN_BLE
         else:
             assert profile.protocol_family in (ProtocolFamily.JBL_PORTABLE, ProtocolFamily.PARTYBOX)
@@ -354,7 +354,7 @@ class TestNameResolutionEdgeCases:
 
     @pytest.mark.parametrize(
         "name",
-        ["JBL GO 3", "JBL Clip 5", "JBL Flip 7", "JBL Charge 6", "JBL Xtreme 3", "JBL PartyBox 710", "JBL Pulse 4"],
+        ["JBL GO 3", "JBL Clip 4", "JBL Flip 7", "JBL Charge 6", "JBL Xtreme 3", "JBL PartyBox 710", "JBL Pulse 4"],
     )
     def test_unknown_speakers_get_generic_speaker(self, name):
         assert match_device_profile(name) is GENERIC_SPEAKER
@@ -466,12 +466,12 @@ class TestSimulatedControllerPerModel:
 
     def test_eq_presets_produce_profile_shaped_curves(self, profile, isolated_env):
         ctrl = sim(profile)
-        for preset in PRESET_CYCLE:
+        for preset in eq_presets(profile) or [EQPreset.FLAT]:
             ok = ctrl.set_eq_preset(preset)
             assert ok is profile.supports_eq
             if ok:
                 assert ctrl.state.eq_preset is preset
-                assert ctrl.state.eq_bands == PRESET_CURVES[profile.eq_type.band_count][preset]
+                assert ctrl.state.eq_bands == eq_presets(profile)[preset]
             else:
                 assert "Equalizer is not supported" in ctrl.last_error
 
@@ -480,8 +480,9 @@ class TestSimulatedControllerPerModel:
         if not profile.supports_eq:
             assert ctrl.cycle_eq_preset() is None
             return
-        got = [ctrl.cycle_eq_preset() for _ in range(len(PRESET_CYCLE) + 1)]
-        assert got == PRESET_CYCLE[1:] + PRESET_CYCLE[:2]
+        cycle = list(eq_presets(profile))
+        got = [ctrl.cycle_eq_preset() for _ in range(len(cycle) + 1)]
+        assert got == cycle[1:] + cycle[:2]
 
     def test_custom_preset_cycles_back_to_first_preset(self, profile, isolated_env):
         ctrl = sim(profile)

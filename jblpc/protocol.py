@@ -120,6 +120,8 @@ class EQPreset(IntEnum):
     VOCAL = 0x02
     BASS = 0x03
     CLUB = 0x04
+    CHILL = 0x05  # these two: speakers only
+    ENERGETIC = 0x06
     CUSTOM = 0xFF
 
 
@@ -136,6 +138,8 @@ EQ_PRESET_NAMES = {
     EQPreset.VOCAL: "Vocal",
     EQPreset.BASS: "Bass Boost",
     EQPreset.CLUB: "Club",
+    EQPreset.CHILL: "Chill",
+    EQPreset.ENERGETIC: "Energetic",
     EQPreset.CUSTOM: "Custom",
 }
 

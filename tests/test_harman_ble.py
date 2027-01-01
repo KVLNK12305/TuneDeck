@@ -15,7 +15,7 @@ import pytest
 from jblpc.controller import HeadsetController
 from jblpc.drivers import harman_ble as hb
 from jblpc.models import ProtocolFamily
-from jblpc.protocol import AIROHA_SPP_UUID, NoiseMode, race_channel_from_services
+from jblpc.protocol import AIROHA_SPP_UUID, EQPreset, NoiseMode, race_channel_from_services
 
 ADDR = "AA:BB:CC:00:25:5C"
 AA, V4 = ProtocolFamily.HARMAN_BLE, ProtocolFamily.HARMAN_BLE_V4
@@ -276,29 +276,108 @@ def test_poll_reports_a_lost_link(connect):
     assert not ctrl.state.connected and "lost" in ctrl.last_error
 
 
+# What a Go 4 set to Signature sent to its owner's computer (JBLControl issue 22).
+SIGNATURE = h(
+    "0000002062ed6bc09f77951f9f12943f62886ae00000002092576fc4ef3c141c6fa8903b12c3ebe3"
+    "00000020b89b43c907b2aa184964bc36fa4d55e700000020e9cc1ae419b4d20d1833e51be84b2df2"
+    "000000203887d4f4f626280bc9782b0b0bd9d7f4"
+)
+
+
 class FakeSpeaker(FakeHeadset):
-    """A Go 4: the reply is from a published capture (JBLControl issue 37)."""
+    """A Go 4: the replies are from published captures (JBLControl issues 22 and 37)."""
 
     level = 0x4B
+    active, curve, block = 0x06, h("c10605 01000200030004000500"), SIGNATURE
+    has_eq = knows_presets = True
 
     async def write_gatt_char(self, uuid, frame, response):
         self.sent.append(frame)
         if frame == h("aa1100"):
-            for reply in ("aa12040042 20e4", "aa12030043 03", f"aa12030044 {self.level:02x}", "aa12030047 01"):
+            for reply in ("aa12040042 20e4", "aa12030043 03", f"aa12030044 {self.level:02x}", "aa1206004d 30373431"):
                 self.on_data(None, h(reply))
+        elif frame[:5] == h("aa97000ec1"):
+            self.active, self.curve = frame[4], frame[5:]
+        elif frame[:4] == h("aa970065") and self.knows_presets:
+            self.active, self.block = frame[4], frame[5:]
+        if frame[1] in (0x97, 0x98) and self.has_eq:
+            self.on_data(None, h("aa990072") + bytes([self.active]) + self.curve + self.block)
 
 
-def test_go_4_reads_its_battery_and_is_never_sent_anything_else(connect):
+READS = {h("aa1100"), h("aa980000")}
+
+
+@pytest.mark.parametrize("model", ["go_4", "clip_5"])
+def test_speaker_reads_its_battery_and_connecting_changes_nothing(connect, model):
     speaker = FakeSpeaker(AA)
-    ctrl, ok = connect(speaker, "go_4")
+    ctrl, ok = connect(speaker, model)
     assert ok, ctrl.last_error
     assert ctrl.connected and ctrl.state.battery_level == 75
+    assert ctrl.state.firmware_version == "0.7.4.1"
     speaker.level = 0x46  # a speaker does not announce changes: it has to be asked
     ctrl.poll_battery()
     ctrl.poll_battery()
     assert ctrl.state.battery_level == 70
     assert ctrl.set_noise_mode(NoiseMode.ANC) is False
-    assert set(speaker.sent) == {h("aa1100")}
+    assert set(speaker.sent) == READS
+
+
+def test_speaker_equalizer_is_read_then_set_on_the_speaker(connect):
+    speaker = FakeSpeaker(AA)
+    speaker.active, speaker.curve = 0xC1, h("c10605 01ff0203030404000500")
+    ctrl, _ = connect(speaker, "go_4")
+    assert ctrl.eq_on_device
+    assert (ctrl.state.eq_preset, ctrl.state.eq_bands) == (EQPreset.CUSTOM, [-1, 3, 4, 0, 0])
+
+    with patch("jblpc.controller.HostEq", side_effect=AssertionError("equalized twice")):
+        assert ctrl.set_eq_bands([12, -12, 1, 0, -3]), ctrl.last_error
+        assert speaker.sent[-2] == h("aa97000ec1c10605 010602fa0301040005fd")
+        assert ctrl.state.eq_bands == [6, -6, 1, 0, -3]  # the speaker's range
+        assert ctrl.set_eq_preset(EQPreset.FLAT)
+        assert speaker.sent[-2] == h("aa97006506") + SIGNATURE
+        for preset, category in ((EQPreset.CHILL, 0x22), (EQPreset.VOCAL, 0x03), (EQPreset.ENERGETIC, 0x08)):
+            assert ctrl.set_eq_preset(preset)
+            assert speaker.active == category and len(speaker.sent[-2]) == 105
+            assert ctrl.state.eq_preset is preset
+        assert ctrl.set_eq_preset(EQPreset.BASS)  # not built in: sent as levels
+        assert speaker.active == 0xC1 and speaker.curve == h("c10605 01050200030004000500")
+
+
+@pytest.mark.parametrize("model, knows_presets", [("clip_5", True), ("go_4", False)])
+def test_presets_go_out_as_levels_where_the_built_in_ones_are_unknown(connect, model, knows_presets):
+    speaker = FakeSpeaker(AA)
+    speaker.knows_presets = knows_presets
+    ctrl, _ = connect(speaker, model)
+    assert ctrl.set_eq_preset(EQPreset.CHILL), ctrl.last_error
+    assert speaker.active == 0xC1 and speaker.curve == h("c10605 01fe02ff03fe04fe05fc")
+    assert any(f[:4] == h("aa970065") for f in speaker.sent) is (model == "go_4")
+
+
+def test_an_equalizer_change_the_speaker_ignores_is_reported(connect):
+    speaker = FakeSpeaker(AA)
+    ctrl, _ = connect(speaker, "go_4")
+    speaker.has_eq = False
+    assert ctrl.set_eq_bands([1, 0, 0, 0, 0]) is False
+    assert "did not confirm" in ctrl.last_error and ctrl.state.eq_bands == [0] * 5
+
+
+@pytest.mark.parametrize("has_eq, curve", [
+    (False, b""),
+    (True, h("c10607 0100020003000400050006000700")),  # seven bands: not a layout we can write
+])
+def test_speaker_with_another_equalizer_is_never_written_to(connect, has_eq, curve):
+    speaker = FakeSpeaker(AA)
+    speaker.has_eq, speaker.curve = has_eq, curve
+    ctrl, ok = connect(speaker, "clip_5")
+    assert ok and ctrl.state.battery_level == 75 and not ctrl.eq_on_device
+    ctrl.set_eq_bands([1, 0, 0, 0, 0])  # goes to the computer's equalizer
+    assert set(speaker.sent) == READS
+
+
+def test_speaker_that_never_stored_a_curve_reads_flat():
+    reply = h("aa990072 06") + bytes(13) + SIGNATURE  # JBLControl issue 37
+    assert hb.parse_report(reply) == {"eq": (0x06, [0] * 5)}
+    assert hb.parse_report(reply[:8]) == {}
 
 
 def test_a_silent_go_4_gets_no_headset_frames(connect):
@@ -309,13 +388,15 @@ def test_a_silent_go_4_gets_no_headset_frames(connect):
     assert set(speaker.sent) == {h("aa1100")}
 
 
-@pytest.mark.parametrize("name, data, found", [
-    ("JBL Go 4 von Mathias", {}, True),
-    (None, {0x57: h("e42003345164949e0900")}, True),  # some broadcast no name
-    (None, {0x57: h("0721")}, False),
-    ("JBL Tune 255NC", {}, False),
+@pytest.mark.parametrize("model, name, data, found", [
+    ("go_4", "JBL Go 4 von Mathias", {}, True),
+    ("go_4", None, {0x57: h("e42003345164949e0900")}, True),  # some broadcast no name
+    ("go_4", None, {0x57: h("f52001a60000c9550bf5")}, False),  # a Clip 5
+    ("go_4", "JBL Tune 255NC", {}, False),
+    ("clip_5", "JBL Clip 5", {}, True),
+    ("clip_5", "Somebody's JBL", {0x57: h("f52001a60000c9550bf5")}, True),
 ])
-def test_go_4_is_found_by_name_or_product_id(monkeypatch, name, data, found):
+def test_speaker_is_found_by_name_or_product_id(monkeypatch, model, name, data, found):
     import bleak
 
     from jblpc.models import get_profile_by_id
@@ -327,5 +408,5 @@ def test_go_4_is_found_by_name_or_product_id(monkeypatch, name, data, found):
     monkeypatch.undo()  # conftest keeps _find off the radio; only the scan is faked here
     monkeypatch.setattr(bleak.BleakAdapter, "get", AsyncMock(side_effect=OSError))
     monkeypatch.setattr(bleak.BleakScanner, "find_device_by_filter", scan)
-    link = hb.HarmanBleDriver(ADDR, profile=get_profile_by_id("go_4"))
-    assert (asyncio.run(link._find("JBL Go 4")) is not None) is found
+    link = hb.HarmanBleDriver(ADDR, profile=get_profile_by_id(model))
+    assert (asyncio.run(link._find(link.profile.display_name)) is not None) is found

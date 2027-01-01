@@ -6,7 +6,9 @@ All notable changes, bug fixes, and additions developed for the end-to-end testi
 
 ## [Unreleased]
 
-- JBL Go 4 speaker: battery level over Bluetooth LE, plus the computer-side equalizer on Linux. Built from published captures and not yet confirmed on a real one; testers welcome (#6).
+- JBL Go 4 speaker: battery level (confirmed by an owner), firmware version, and the speaker's own 5-band equalizer with its built-in Chill, Vocal and Energetic presets. The equalizer is not yet confirmed with TuneDeck; testers welcome (#6).
+- JBL Clip 5 speaker: the same, with presets sent as band levels. Not yet confirmed on a real one; testers welcome (#7).
+- Dragging an equalizer band merges moves instead of applying every step.
 - Arch Linux: install by building the package from this repository. It is not on the AUR yet because new AUR accounts are paused (#4).
 
 ## [0.5.1] Windows Setup File, Arch Package & Demo Mode - 2026-12-31

@@ -1,5 +1,5 @@
 """
-Driver for JBL headsets (and the Go 4 speaker) controlled over Bluetooth LE (most models since 2021).
+Driver for JBL headsets (and the Go 4 and Clip 5 speakers) controlled over Bluetooth LE (most models since 2021).
 
 Harman's own protocol, on a vendor GATT service. Two generations share that
 service and differ in framing (H = host to headset):
@@ -10,7 +10,7 @@ service and differ in framing (H = host to headset):
 
 connect() asks in both framings, the catalog's guess first, and keeps the one
 that answers. Commands come from Bluetooth captures: Tune 255NC (issue #2),
-Live 770NC and Tune 780NC, and a Go 4 for the battery-only speaker query. See docs/research/jbl_protocol_families.md.
+Live 770NC and Tune 780NC, and a Go 4 for the speaker commands. See docs/research/jbl_protocol_families.md.
 """
 
 import asyncio
@@ -41,9 +41,47 @@ _V4_HOST_TYPE_TAG = 0x2F
 # Speakers answer this with one AA 12 frame per setting: 00 | token | value.
 _SPEAKER_INFO = bytes.fromhex("aa1100")
 _SPEAKER_BATTERY_TOKEN = 0x44
+_SPEAKER_FIRMWARE_TOKEN = 0x4D
 _HARMAN_COMPANY_ID = 0x0057
 # Product IDs that open Harman's advertisement; some speakers broadcast no name.
-_SPEAKER_PIDS = {"go_4": b"\xe4\x20"}
+_SPEAKER_PIDS = {"go_4": b"\xe4\x20", "clip_5": b"\xf5\x20"}
+
+# The speaker's own equalizer: five levels of +/-6 dB, or a preset sent as
+# category + five filters (b0 b1 b2 -a1 -a2, Q29). Blocks captured from a Go 4 by
+# an owner (JBLControl pull request 19, MIT). "Signature" is exactly flat.
+_EQ_QUERY = bytes.fromhex("aa980000")
+_EQ_CUSTOM = 0xC1
+_EQ_CATEGORIES = {EQPreset.FLAT: 0x06, EQPreset.CHILL: 0x22, EQPreset.VOCAL: 0x03, EQPreset.ENERGETIC: 0x08}
+_GO_4_EQ = {
+    EQPreset.FLAT: bytes.fromhex(
+        "0000002062ed6bc09f77951f9f12943f62886ae0"
+        "0000002092576fc4ef3c141c6fa8903b12c3ebe3"
+        "00000020b89b43c907b2aa184964bc36fa4d55e7"
+        "00000020e9cc1ae419b4d20d1833e51be84b2df2"
+        "000000203887d4f4f626280bc9782b0b0bd9d7f4"
+    ),
+    EQPreset.CHILL: bytes.fromhex(
+        "50f4eb1ffba4fcc089c8181f0a12033f2cfafae0"
+        "0000002092576fc4ef3c141c6fa8903b12c3ebe3"
+        "85b9471f825118c8e156b8197faee7379befffe6"
+        "3254ea18ff045ceb21594604d547eb1edb0588f8"
+        "5b555509b6aaaa125b555509e6ffffffb0aaaafa"
+    ),
+    EQPreset.VOCAL: bytes.fromhex(
+        "759ce31ff0dde2c06a683a1fcfc91c3fe0a2e1e0"
+        "889a862192576fc467a28d1a6fa8903b12c3ebe3"
+        "0d22fb24fed4a8d32211380e032b572cd2ccccec"
+        "016f031d3d4c9ff2c9bef105c4b3600d37d20afd"
+        "5b555509b6aaaa125b555509e6ffffffb0aaaafa"
+    ),
+    EQPreset.ENERGETIC: bytes.fromhex(
+        "a975f41f967091c0b4fd7a1f66606e3f9f5d90e0"
+        "09271f20001a70c0e852761f01e68f3f10866ae0"
+        "b43a8321b89b43c9537727174964bc36fa4d55e7"
+        "6bb1f528e56d93d9135d720d7b4ade18243926f7"
+        "000000203887d4f4f626280bc9782b0b0bd9d7f4"
+    ),
+}
 
 _SCAN_TIMEOUT = 12.0
 _REPLY_TIMEOUT = 2.0
@@ -75,13 +113,29 @@ def noise_command(family: ProtocolFamily, mode: NoiseMode) -> bytes:
     return bytes.fromhex("aa910710") + bytes(b for k in (1, 2, 3) for b in (k, int(k == key)))
 
 
+def eq_command(bands: list[int]) -> bytes:
+    """Set a speaker's custom curve, in dB per band."""
+    return bytes.fromhex("aa97000ec1c10605") + bytes(b for i, db in enumerate(bands, 1) for b in (i, db & 0xFF))
+
+
+def _parse_eq(body: bytes) -> Optional[tuple[int, list[int]]]:
+    """(active category, custom levels), or None when the layout is not the one we can write."""
+    if len(body) < 14:
+        return None
+    if not any(body[1:14]):  # no custom curve was ever stored
+        return body[0], [0] * 5
+    if body[1:4] != b"\xc1\x06\x05" or body[4:14:2] != b"\x01\x02\x03\x04\x05":
+        return None
+    return body[0], list(struct.unpack("5b", body[5:14:2]))
+
+
 def _level(value: int) -> Optional[int]:
     value &= 0x7F  # the top bit is the charging flag
     return value if value <= 100 else None
 
 
 def parse_report(data: bytes) -> dict:
-    """Read {"mode", "battery"} (whichever are present) from one notification."""
+    """Read {"mode", "battery", "firmware", "eq"} (whichever are present) from one notification."""
     out: dict = {}
     levels: list[int] = []
     active: dict[int, bool] = {}
@@ -90,6 +144,11 @@ def parse_report(data: bytes) -> dict:
         # Several frames can share a notification. A few other commands use a
         # 2-byte length; those just end the walk, which loses nothing we read.
         while len(data) >= 3 and data[0] == 0xAA and len(data) >= 3 + data[2]:
+            if data[1] == 0x99:
+                eq = _parse_eq(data[4:4 + int.from_bytes(data[2:4], "big")])
+                if eq:
+                    out["eq"] = eq
+                break
             command, body, data = data[1], data[3:3 + data[2]], data[3 + data[2]:]
             if command == 0x91 and len(body) >= 7 and body[0] == 0x12:
                 active = {body[i]: bool(body[i + 1]) for i in (1, 3, 5)}
@@ -97,6 +156,8 @@ def parse_report(data: bytes) -> dict:
                 levels = [body[3], body[4]]
             elif command == 0x12 and len(body) == 3 and body[1] == _SPEAKER_BATTERY_TOKEN:
                 levels = [body[2]]
+            elif command == 0x12 and len(body) == 6 and body[1] == _SPEAKER_FIRMWARE_TOKEN and body[2:].isdigit():
+                out["firmware"] = ".".join(body[2:].decode("ascii"))
     elif data[1:2] == b"\xdd" and len(data) >= 10:
         command, _count, _index, size = struct.unpack_from("<HBBH", data, 2)
         body = data[8:8 + size]
@@ -143,6 +204,7 @@ class HarmanBleDriver(BaseDeviceDriver):
         self.family: Optional[ProtocolFamily] = None  # the framing that answered
         self._mode: Optional[NoiseMode] = None
         self._battery: Optional[int] = None
+        self._eq: Optional[tuple[int, list[int]]] = None  # speakers only, once one answered
         self._reports = 0
         self._events: deque[DriverEvent] = deque(maxlen=64)
         self._client = None
@@ -161,7 +223,7 @@ class HarmanBleDriver(BaseDeviceDriver):
     @property
     def capabilities(self) -> DriverCapability:
         if self._is_speaker:
-            return DriverCapability.NONE
+            return DriverCapability.NONE if self._eq is None else DriverCapability.EQ
         return DriverCapability.NOISE_ANC | DriverCapability.NOISE_AMBIENT | DriverCapability.NOISE_TALKTHRU
 
     @property
@@ -192,10 +254,14 @@ class HarmanBleDriver(BaseDeviceDriver):
             # accepts only one: a leaked link would lock out the next run.
             atexit.register(self.disconnect)
             self._borrowed = False
+            self._eq = None
             self._open_done.clear()
             try:
                 self._run(self._open(self._broadcast_name()), timeout=45)
                 if self._detect_family():
+                    if self._is_speaker:
+                        self._exchange_eq([], lambda: self._eq is not None)
+                        self.last_error = None  # battery works without it
                     return True
                 self.last_error = "its control service did not answer; close the JBL app on your phone and retry"
             except Exception as e:  # bleak surfaces backend-specific errors (D-Bus, WinRT)
@@ -332,6 +398,9 @@ class HarmanBleDriver(BaseDeviceDriver):
             if "battery" in report:
                 self._battery = report["battery"]
                 self._events.append(DriverEvent("battery", {"level": self._battery}))
+            if "firmware" in report:
+                self._events.append(DriverEvent("firmware", {"version": report["firmware"]}))
+            self._eq = report.get("eq", self._eq)
             self._changed.notify_all()
 
     # ─── Commands ────────────────────────────────────────────────────────
@@ -377,13 +446,49 @@ class HarmanBleDriver(BaseDeviceDriver):
             self._events.clear()
         return events
 
-    def set_eq_preset(self, preset: EQPreset) -> bool:
-        self.last_error = EQ_UNAVAILABLE
+    def _exchange_eq(self, frames: list[bytes], done) -> bool:
+        """Send `frames`, read the speaker's equalizer back and wait until `done()`."""
+        try:
+            for frame in [*frames, _EQ_QUERY]:
+                self._write(frame)
+        except Exception as e:
+            self.last_error = f"Send error: {e or type(e).__name__}"
+            return False
+        with self._changed:
+            if self._changed.wait_for(done, _REPLY_TIMEOUT):
+                return True
+        self.last_error = "The speaker did not confirm the equalizer change."
         return False
 
+    def _set_eq(self, frame: Optional[bytes], done) -> bool:
+        with self._command_lock:
+            self.last_error = None
+            if frame is None or DriverCapability.EQ not in self.capabilities:
+                self.last_error = EQ_UNAVAILABLE
+                return False
+            if not self.connected:
+                self.last_error = "Device is not connected."
+                return False
+            return self._exchange_eq([frame], done)
+
+    @property
+    def eq(self) -> Optional[tuple[EQPreset, list[int]]]:
+        """The speaker's active preset and its custom levels."""
+        if self._eq is None:
+            return None
+        active, levels = self._eq
+        return next((p for p, c in _EQ_CATEGORIES.items() if c == active), EQPreset.CUSTOM), levels
+
+    def set_eq_preset(self, preset: EQPreset) -> bool:
+        """Select a preset built into the speaker; True only once it reports it active."""
+        category = _EQ_CATEGORIES.get(preset)
+        block = _GO_4_EQ.get(preset) if self.profile and self.profile.model_id == "go_4" else None
+        frame = block and b"\xaa\x97\x00\x65" + bytes([category]) + block
+        return self._set_eq(frame, lambda: self._eq[0] == category)
+
     def set_eq_bands(self, bands: list[int]) -> bool:
-        self.last_error = EQ_UNAVAILABLE
-        return False
+        """Set the custom curve; True only once the speaker reads back the same one."""
+        return self._set_eq(eq_command(bands), lambda: self._eq == (_EQ_CUSTOM, list(bands)))
 
     def power_off(self) -> bool:
         self.last_error = "Remote power-off is not implemented for headsets controlled over Bluetooth LE."

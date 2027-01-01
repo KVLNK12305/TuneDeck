@@ -1,8 +1,8 @@
 """
 Equalizer applied on this computer, for any Bluetooth headset (Linux, PipeWire).
 
-No safe EQ command is known for any JBL protocol, so TuneDeck shapes the sound
-before it is sent. A small `pipewire` child process hosts a filter that
+No safe EQ command is known for any JBL headset, so TuneDeck shapes the sound
+before it is sent (the Go 4 and Clip 5 speakers use their own, see harman_ble). A small `pipewire` child process hosts a filter that
 WirePlumber (0.5+) inserts in front of one headset only ("smart filter"): the
 default output and its volume stay as they are, and if the filter goes away the
 audio simply flows to the headset directly.

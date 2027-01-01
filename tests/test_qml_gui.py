@@ -985,3 +985,24 @@ def test_update_dialog_only_offers_what_it_can_do(make_ui, method, label):
     assert button.property("text") == label
     assert button.isVisible() == bool(label)
     assert ui.qml_warnings == []
+
+
+def test_slider_moves_made_while_one_is_applied_are_merged(qapp, isolated_env):
+    """Each change is a Bluetooth round trip on a speaker; a drag must not queue one per step."""
+    from unittest.mock import Mock
+
+    from tunedeck_gui.bridge import GuiControllerBridge
+
+    bridge = GuiControllerBridge(simulate=True, sim_model="JBL Go 4")
+    try:
+        queued = []
+        bridge._spawn = queued.append
+        bridge._controller = Mock(state=Mock(eq_bands=[0] * 5))
+        for index, gain in ((0, 1), (0, 2), (3, -4), (9, 5)):
+            bridge.set_eq_band(index, gain)
+        for job in queued:
+            job()
+        bridge._controller.set_eq_bands.assert_called_once_with([2, 0, 0, -4, 0])
+    finally:
+        del bridge._spawn
+        bridge.shutdown()

@@ -515,13 +515,16 @@ def interactive_eq(controller: HeadsetController) -> int:
                 selected = min(num_bands - 1, selected + 1)
             elif ch.lower() == "w":
                 bands[selected] = min(12, bands[selected] + 1)
-                controller.set_eq_bands(bands)
+                if controller.set_eq_bands(bands):
+                    bands = list(controller.state.eq_bands)  # a speaker stops at 6 dB
             elif ch.lower() == "s":
                 bands[selected] = max(-12, bands[selected] - 1)
-                controller.set_eq_bands(bands)
+                if controller.set_eq_bands(bands):
+                    bands = list(controller.state.eq_bands)
             elif ch == "\x13":  # Ctrl+S
                 applied = controller.set_eq_bands(bands)
-                controller.state.eq_bands = list(bands)
+                if not applied:
+                    controller.state.eq_bands = list(bands)
                 controller.save_eq_to_config()
                 console.print("\n[bold green]✓ Equalizer saved to config.json[/]")
                 console.print("[green]✓ Applied[/]\n" if applied else f"[yellow]Not applied: {controller.last_error}[/]\n")
@@ -570,6 +573,8 @@ def cmd_eq(controller: HeadsetController, args: list[str], json_output: bool = F
             "bass": EQPreset.BASS,
             "bass-boost": EQPreset.BASS,
             "club": EQPreset.CLUB,
+            "chill": EQPreset.CHILL,
+            "energetic": EQPreset.ENERGETIC,
         }
 
         if target in preset_lookup:
@@ -615,7 +620,7 @@ def cmd_eq(controller: HeadsetController, args: list[str], json_output: bool = F
             if controller.set_eq_bands(values):
                 if should_save:
                     controller.save_eq_to_config()
-                console.print(f"[green]✓[/] Custom EQ bands applied: [bold]{values}[/]")
+                console.print(f"[green]✓[/] Custom EQ bands applied: [bold]{controller.state.eq_bands}[/]")
                 if should_save:
                     console.print("[green]✓[/] Equalizer configuration saved to config.json")
                 if not json_output:
@@ -625,7 +630,7 @@ def cmd_eq(controller: HeadsetController, args: list[str], json_output: bool = F
                 console.print(f"[red]✗ Error:[/] {controller.last_error or 'Failed to set custom EQ bands'}")
                 return 1
 
-        console.print(f"[red]✗ Error:[/] Unknown EQ option '{target}'. Available: -i/--interactive, save, flat, jazz, vocal, bass, club (or provide {len(p.eq_band_frequencies)} band values).")
+        console.print(f"[red]✗ Error:[/] Unknown EQ option '{target}'. Available: -i/--interactive, save, flat, jazz, vocal, bass, club, and on JBL Go 4 / Clip 5 chill, energetic (or provide {len(p.eq_band_frequencies)} band values).")
         return 1
 
     if json_output:

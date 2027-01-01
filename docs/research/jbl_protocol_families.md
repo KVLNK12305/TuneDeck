@@ -1,6 +1,6 @@
 # Which JBL headset uses which control protocol
 
-> **Researched**: 2026-12-27. **Scope**: headphones and earbuds, plus one speaker (Go 4, added 2026-12-31).
+> **Researched**: 2026-12-27. **Scope**: headphones and earbuds, plus two speakers (Go 4 and Clip 5).
 
 JBL headsets do not share one control protocol. Audio, calls and volume are
 standard Bluetooth on all of them, but noise control and settings use one of
@@ -97,17 +97,44 @@ So a wrong entry above costs time when connecting, not control.
 | Read mode | `aa 91 01 11` | `00dd 0100 …` with tags `18 19 1a` |
 | Read battery | `aa 25 01 00` | `00dd 0100 …` with tags `0d 0e` |
 
-### The Go 4 speaker
+### The Go 4 and Clip 5 speakers
 
-It has the same GATT service and "AA" framing, but only reports when asked.
+The Go 4 has the same GATT service and "AA" framing, but only reports when asked.
 `aa 11 00` returns one frame per setting, `aa 12 | length | 00 | token | value`.
-TuneDeck reads token `44`, the battery: `aa 12 03 00 44 4b` is 75 %. Nothing
-else is sent to it, not even the headset queries.
+TuneDeck reads token `44`, the battery (`aa 12 03 00 44 4b` is 75 %), and `4d`,
+the firmware version in ASCII. It never gets the headset queries.
+
+The speaker has its own equalizer, which it stores:
+
+| Action | Bytes |
+|---|---|
+| Read | `aa 98 00 00` |
+| Reply | `aa 99`, 2-byte length, active category, `c1 06 05`, five pairs of band and signed dB, 100 bytes of filters |
+| Set custom levels | `aa 97 00 0e c1 c1 06 05`, five pairs of band and signed dB |
+| Select a preset | `aa 97 00 65`, category, 100 bytes of filters |
+
+Categories: `c1` custom, `06` Signature, `22` Chill, `03` Vocal, `08` Energetic.
+The 100 bytes are five filters of five little-endian Q29 numbers (b0, b1, b2,
+-a1, -a2). Decoded at 48 kHz, Signature is exactly flat, and its filters sit at
+100 Hz, 1, 2, 7 and 10 kHz. A speaker that never stored a custom curve reports
+zeros in place of `c1 06 05` and the pairs. TuneDeck reads every change back
+before reporting it as applied, and stays within 6 dB, the range other
+projects use.
+
+One owner confirmed the custom levels and all four presets on a Go 4. Another
+reported that EQ stopped working after switching to Custom. The likely cause is
+that app's older preset frame, which the speaker ignores.
+
+Auracast, left/right channel and Playtime Boost commands are only known from
+JBL's decompiled app, so TuneDeck does not use them.
 
 Some units advertise without a name, so it is also matched by Harman's company
-ID `0x0057` followed by product ID `20e4` (`e4 20` on air). Its own EQ is not
-used: one owner got a custom EQ working, another reports that it breaks after
-switching to Custom.
+ID `0x0057` followed by product ID `20e4` (`e4 20` on air). A TuneDeck user
+confirmed the battery level on a real Go 4 ([#6](https://github.com/KVLNK12305/TuneDeck/issues/6)).
+
+The Clip 5 advertises the same way with product ID `20f5`, seen in an owner's
+report. That it answers the same queries is an assumption until someone
+tests it ([#7](https://github.com/KVLNK12305/TuneDeck/issues/7)).
 
 ### Practical limits
 
@@ -137,7 +164,8 @@ Hardware tests and captures:
 - Wave Buds 2: [jbl-control](https://github.com/AhmadRun/jbl-control)
 - Tune Buds 2: [JBL-Headphones](https://github.com/gijogadds/JBL-Headphones)
 - Tune Flex 2: [JblTray](https://github.com/emperorbug46/JblTray)
-- Go 4: owners' traffic logs in JBLControl issues [22](https://github.com/ffrafat/JBLControl/issues/22) and [37](https://github.com/ffrafat/JBLControl/issues/37); the same query on a [Charge 5](https://github.com/hudsonbrendon/jbl-charge5/blob/main/docs/PROTOCOL.md)
+- Go 4: owners' traffic logs in JBLControl issues [4](https://github.com/ffrafat/JBLControl/issues/4), [22](https://github.com/ffrafat/JBLControl/issues/22) and [37](https://github.com/ffrafat/JBLControl/issues/37); captured preset frames in [pull request 19](https://github.com/ffrafat/JBLControl/pull/19) (MIT); the same query on a [Charge 5](https://github.com/hudsonbrendon/jbl-charge5/blob/main/docs/PROTOCOL.md)
+- Clip 5: advertisement only, JBLControl issue [17](https://github.com/ffrafat/JBLControl/issues/17)
 - Tune 780NC: [JBLProtocol4](https://github.com/NeoHBz/JBLProtocol4)
 
 Catalogs compared for the remaining models: jblcli, JBL-Headphones, JBLProtocol4

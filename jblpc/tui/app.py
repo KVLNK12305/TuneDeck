@@ -39,7 +39,7 @@ from rich.align import Align
 
 from typing import Optional
 from textual.css.query import NoMatches
-from ..controller import HeadsetController, HeadsetState
+from ..controller import HeadsetController, HeadsetState, eq_presets
 from ..protocol import NoiseMode, EQPreset, EQ_PRESET_NAMES, MODE_NAMES
 from ..health import BatteryHealthTracker
 
@@ -308,7 +308,8 @@ class EQBandSlider(Static):
             # Update controller
             bands = list(self.controller.state.eq_bands)
             bands[self.band_index] = new_val
-            self.controller.set_eq_bands(bands)
+            if self.controller.set_eq_bands(bands):
+                self.value = self.controller.state.eq_bands[self.band_index]  # a speaker stops at 6 dB
 
 
 class EQWidget(Static):
@@ -337,6 +338,9 @@ class EQWidget(Static):
             yield Button("Vocal", id="eq-vocal", variant="default")
             yield Button("Bass", id="eq-bass", variant="default")
             yield Button("Club", id="eq-club", variant="default")
+        with Horizontal(id="eq-speaker-preset-buttons"):
+            yield Button("Chill", id="eq-chill", variant="default")
+            yield Button("Energetic", id="eq-energetic", variant="default")
         yield Static("[dim italic]  Equalizer tuning is not supported on this model.[/]", id="eq-unsupported")
 
     def on_mount(self):
@@ -353,8 +357,10 @@ class EQWidget(Static):
             presets_label = self.query_one("#eq-presets-label", Static)
             presets_box = self.query_one("#eq-preset-buttons", Horizontal)
             unsupported = self.query_one("#eq-unsupported", Static)
+            speaker_box = self.query_one("#eq-speaker-preset-buttons", Horizontal)
         except NoMatches:
             return
+        speaker_box.display = EQPreset.CHILL in eq_presets(profile)
 
         if not has_eq:
             bands_container.display = False
@@ -451,6 +457,8 @@ class EQWidget(Static):
             "eq-vocal": EQPreset.VOCAL,
             "eq-bass": EQPreset.BASS,
             "eq-club": EQPreset.CLUB,
+            "eq-chill": EQPreset.CHILL,
+            "eq-energetic": EQPreset.ENERGETIC,
         }
         preset = preset_map.get(event.button.id)
         if preset is not None:
@@ -676,12 +684,12 @@ class JBLPcApp(App):
         height: 2;
     }
 
-    #eq-preset-buttons {
+    #eq-preset-buttons, #eq-speaker-preset-buttons {
         height: 3;
         align-horizontal: center;
     }
 
-    #eq-preset-buttons Button {
+    #eq-preset-buttons Button, #eq-speaker-preset-buttons Button {
         margin: 0 1;
         min-width: 8;
     }

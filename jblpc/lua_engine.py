@@ -48,6 +48,8 @@ EQ_PRESET_MAP = {
     "bass": EQPreset.BASS,
     "bass boost": EQPreset.BASS,
     "club": EQPreset.CLUB,
+    "chill": EQPreset.CHILL,
+    "energetic": EQPreset.ENERGETIC,
 }
 
 ALLOWED_HYPR_DISPATCHES = {
